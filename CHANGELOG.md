@@ -50,6 +50,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) and 
 * **config:** the built-in YAML reader for `infrastructure.yml` is stricter and more exact: a key such as `712:` keeps its inline value, unquoted keys are trimmed, `''` inside a single-quoted value no longer ends the comment scan, `|` and `>` block scalars keep blank lines, indentation and `#` lines, duplicate keys are refused, and every error names its line without printing it. Multi-line quoted values and flow collections, `- - a`, text after a closing quote, content after `...`, input over 2 MB and nesting over 40 levels are refused with a clear message. See "What the YAML reader supports and refuses" in the configuration page.
 * **provisioning:** the **Prepare for Validate** step and the per-machine `prepare` field are removed: azurelocal-ztp no longer has a Prepare stage. Prepare events in older event files still show in the log pane.
 
+## [0.6.1](https://github.com/AzureLocal/azurelocal-sonar/compare/v0.6.0...v0.6.1) (2026-11-29)
+
+
+### Bug Fixes
+
+* **tests:** the toolkit event fixture generator passes PSScriptAnalyzer AB[#0](https://github.com/AzureLocal/azurelocal-sonar/issues/0) ([2243220](https://github.com/AzureLocal/azurelocal-sonar/commit/224322040b9aa43ce9a7a7aab8e702dd0f14a713))
+
 ## [0.6.0](https://github.com/AzureLocal/azurelocal-sonar/compare/v0.5.0...v0.6.0) (2026-11-26)
 
 
