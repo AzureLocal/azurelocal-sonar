@@ -31,6 +31,7 @@
     Invoke-Command and Start-Sleep in the global scope. Review the result with git diff before committing: timestamps and run ids
     change on every run, and the tests read the files, not the generator.
 #>
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidGlobalVars', '', Justification = 'The toolkit scripts it runs must see the shadowed Invoke-Command and its made-up cluster state, so both live in the global scope (see .NOTES).')]
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$Toolkit,
@@ -53,13 +54,19 @@ foreach ($m in 'infrastructure\AzlInfrastructure.psm1', 'azure-local\AzlAzure.ps
 $checkScript = [IO.Path]::Combine($Toolkit, 'scripts', 'deploy', '08-day2-operations', 'task-01-check-for-updates', 'powershell', 'Get-AvailableSolutionUpdate.ps1')
 $startScript = [IO.Path]::Combine($Toolkit, 'scripts', 'deploy', '08-day2-operations', 'task-02-start-solution-update', 'powershell', 'Start-AzureLocalSolutionUpdate.ps1')
 
-function New-Update([string]$Version, [string]$State = 'Ready', [string]$Type = 'Solution') {
+function New-Update {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Builds an in-memory record only.')]
+    param([string]$Version, [string]$State = 'Ready', [string]$Type = 'Solution')
     @{ ResourceId = "azl/$Type$Version"; Version = $Version; SbeVersion = '4.1.2410.5'; State = $State; PackageType = $Type; DisplayName = "update $Version"; UpdateStateProperties = '' }
 }
 
 # The scripts reach the cluster only through Invoke-Command: it answers from this made-up state instead.
 $global:GenState = $null
 function global:Invoke-Command {
+    # It stands in for Invoke-Command, so it takes the parameters the toolkit scripts pass and ignores the ones a fake does not need.
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Same parameters as Invoke-Command; a fake ignores most of them.')]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingPlainTextForPassword', '', Justification = 'Takes whatever the caller passes to Invoke-Command -Credential and never uses it.')]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUsePSCredentialType', '', Justification = 'Takes whatever the caller passes to Invoke-Command -Credential and never uses it.')]
     param($ComputerName, $ScriptBlock, $ArgumentList, $Credential, $Session, $ErrorAction)
     if ($ScriptBlock.ToString().Trim() -eq '$true') { return $true }
     if ($ArgumentList -and [string]$ArgumentList[0] -eq 'StartUpdate') { return 'instance-0001' }
@@ -70,13 +77,18 @@ function global:Start-Sleep { }
 function global:Get-AzContext { $null }
 function global:Get-AzKeyVaultSecret { throw 'Azure is blocked while the fixtures are generated.' }
 
-function New-Infra([string]$Name, [string]$Events) {
+function New-Infra {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Writes one file in the temporary work folder only.')]
+    param([string]$Name, [string]$Events)
     $doc = [ordered]@{ cluster = [ordered]@{ name = 'clus01' }; operations = [ordered]@{ updates = [ordered]@{ install_after_deployment = $false } }; deployment = [ordered]@{ events_directory = $Events } }
     $file = Join-Path $work "$Name.yml"
     Set-Content -LiteralPath $file -Value (ConvertTo-Yaml $doc)
     $file
 }
-function Reset-Folder([string]$Dir) { if (Test-Path -LiteralPath $Dir) { Remove-Item -Recurse -Force -LiteralPath $Dir }; $null = New-Item -ItemType Directory -Force -Path $Dir; $Dir }
+function Reset-Folder {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Empties a folder inside the temporary work folder only.')]
+    param([string]$Dir)
+    if (Test-Path -LiteralPath $Dir) { Remove-Item -Recurse -Force -LiteralPath $Dir }; $null = New-Item -ItemType Directory -Force -Path $Dir; $Dir }
 
 # A path as it appears inside a JSON string (backslashes doubled).
 function ConvertTo-JsonPath([string]$Path) { $Path.Replace('\', '\\') }
@@ -147,7 +159,9 @@ try {
 
     # A root with a stub at the path of every script of the step table. A stub has the parameters of the real script it stands for and does
     # what the AZL_PD_BEHAVIOUR variable says for its step (pass, warn, fail).
-    function New-PostDeploymentStubRoot([string]$Name) {
+    function New-PostDeploymentStubRoot {
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Writes stub scripts in the temporary work folder only.')]
+        param([string]$Name)
         $root = Join-Path $work "$Name-root"
         foreach ($s in $pdSteps) {
             $path = Join-Path $root ([string]$s.Script)
@@ -171,7 +185,9 @@ exit 0
     }
 
     # The infrastructure file of the stub runs: every step applies unless the change says otherwise (the toolkit's own run tests use this shape).
-    function New-PostDeploymentFile([string]$Name, [string]$Events, [hashtable]$Change = @{}) {
+    function New-PostDeploymentFile {
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Writes one file in the temporary work folder only.')]
+        param([string]$Name, [string]$Events, [hashtable]$Change = @{})
         $d = [ordered]@{
             cluster = [ordered]@{ name = 'clus01'; witness = [ordered]@{ type = 'cloud'; storage_account = 'stwit01' } }
             scenario = [ordered]@{ storage_architecture = 'hybrid' }
@@ -195,7 +211,7 @@ exit 0
 
     function Invoke-PostDeploymentScenario([string]$Name, [string]$File, [string]$Mode, [string]$Behaviour = '', [string]$Root = '') {
         $env:AZL_PD_BEHAVIOUR = $Behaviour
-        $arguments = @{ InfrastructureFile = $File; LogPath = (Join-Path $work "$Name-log"); Mode = $Mode; SkipValidation = $true; RemoteCommand = { param([hashtable]$Call) $true } }
+        $arguments = @{ InfrastructureFile = $File; LogPath = (Join-Path $work "$Name-log"); Mode = $Mode; SkipValidation = $true; RemoteCommand = { param([hashtable]$Call) $null = $Call; $true } }
         if ($Root) { $arguments.RepositoryRoot = $Root; $arguments.StepTablePath = $pdTable }
         $null = Invoke-AzlPostDeployment @arguments 6>&1 3>&1 2>&1
     }
