@@ -148,6 +148,7 @@ Describe 'Simplified machine provisioning (edge machines, recorded live shapes)'
         $boot['end'] | Should -BeNullOrEmpty -Because '0001-01-01 placeholders are not times'
         (Find-TreeNode -Tree @($n2.tree) -Name 'ResolveConfiguration')['start'] | Should -BeNullOrEmpty
         (Find-TreeNode -Tree @($n2.tree) -Name 'RebootOs')['status'] | Should -Be 'running'
+        (Find-TreeNode -Tree @($n2.tree) -Name 'ProvisionOs')['status'] | Should -Not -Be 'success' -Because 'Azure reports the job start-up marker done at job start; a running job must not show it green'
 
         $state.edgeMachines[1].targetArcMachineResourceId | Should -Match '00000000-0000-0000-0000-000000000000-1$'
         $state.edgeMachines[1].arcMachineResourceId | Should -Match '/machines/ROE1-00000000-0000-0000-0000-000000000000$'
