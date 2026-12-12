@@ -309,6 +309,26 @@ Describe 'Get-AzlSonarOsConfigurationState (the state builder)' {
         $f.nodesFailed | Should -Be 1
         (& $script:Build ($applying + @((New-OscLine -At (Get-OscTime 3) -Node n1 -State NodeBlocked -Level Warning -Evidence 'wait')))).nodes[0].state | Should -Be 'blocked'
     }
+    It 'a block found by a Plan is a plan with a blocked step, not a failed machine or a failed run; the same block in an Apply is still a failure' {
+        $plan = @(
+            (New-OscLine -At (Get-OscTime 0) -Node '*' -State RunStarted -Extra @{ nodes = @('n1', 'n2'); mode = 'Plan' }),
+            (New-OscLine -At (Get-OscTime 1) -Node n1 -State NodeStarted -Method Ztp),
+            (New-OscLine -At (Get-OscTime 2) -Node n1 -State NodeBlocked -Level Warning -Evidence 'operator access')
+        )
+        $p = & $script:Build $plan
+        $p.nodes[0].state | Should -Be 'planned'
+        $p.nodes[0].status | Should -Be 'notstarted'
+        $p.nodesFailed | Should -Be 0
+        $p.status | Should -Not -Be 'error'
+        $apply = @(
+            (New-OscLine -At (Get-OscTime 0) -Node '*' -State RunStarted -Extra @{ nodes = @('n1', 'n2'); mode = 'Apply' }),
+            (New-OscLine -At (Get-OscTime 1) -Node n1 -State NodeStarted -Method Ztp),
+            (New-OscLine -At (Get-OscTime 2) -Node n1 -State NodeBlocked -Level Warning -Evidence 'operator access')
+        )
+        $a = & $script:Build $apply
+        $a.nodes[0].state | Should -Be 'blocked'
+        $a.status | Should -Be 'error'
+    }
     It 'ready only when every node has NodeConverged; Plan mode completion with changes pending is planned, not converged' {
         $both = @(
             (New-OscLine -At (Get-OscTime 0) -Node '*' -State RunStarted -Extra @{ nodes = @('n1', 'n2'); mode = 'Apply' }),

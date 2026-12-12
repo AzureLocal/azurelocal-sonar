@@ -973,6 +973,8 @@ function ConvertTo-AzlSonarOsConfigNode {
     $state = 'waiting'; $status = 'notstarted'
     if ($outcome -eq 'NodeConverged') { $state = 'converged'; $status = 'success' }
     elseif ($outcome -eq 'NodeFailed') { $state = 'failed'; $status = 'error' }
+    # A block found by a Plan changed nothing: it shows as a plan with blocked steps ("Planned: N blocked"), not as a failed machine.
+    elseif ($outcome -eq 'NodeBlocked' -and $runMode -eq 'Plan') { $state = 'planned'; $status = 'notstarted' }
     elseif ($outcome -eq 'NodeBlocked') { $state = 'blocked'; $status = 'error' }
     elseif ($events.Count -gt 0) {
         if ($null -ne $last -and $last.state -eq 'NodeRetry') { $state = 'retrying'; $status = 'running' }
@@ -1025,7 +1027,7 @@ function ConvertTo-AzlSonarOsConfigNode {
         $verify = if ($st.stage -ne 'waiting') { $st.verifyOnly } else { $verifyDefault -and $step -in 'Hostname', 'ArcRegistration' }
         $treeStatus = switch ($st.stage) {
             'waiting' { 'notstarted' } 'planned' { 'notstarted' } 'ok' { 'success' } 'info' { 'success' } 'changing' { 'running' }
-            'applied' { 'success' } 'verified' { 'success' } 'failed' { 'error' } 'blocked' { 'error' } 'rolledback' { 'error' } 'refused' { 'error' } 'skipped' { 'skipped' } default { 'notstarted' }
+            'applied' { 'success' } 'verified' { 'success' } 'failed' { 'error' } 'blocked' { if ($runMode -eq 'Plan') { 'notstarted' } else { 'error' } } 'rolledback' { 'error' } 'refused' { 'error' } 'skipped' { 'skipped' } default { 'notstarted' }
         }
         if ($st.stage -in 'rolledback', 'refused') { $treeStatus = 'error' }
         $description = if ($st.evidence) { Protect-AzlSonarText -Text $st.evidence } else { $spec.Description }
