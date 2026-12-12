@@ -320,7 +320,8 @@ function Get-AzlSonarOsEmptyRun {
     param([hashtable]$Evt, [string]$RunId, [string[]]$Runs = @(), [int]$Stale = 0)
     return @{
         Events = 0; LastEventAt = $Evt.timestamp; Started = $Evt.timestamp
-        RunId = $RunId; Runs = [string[]]@($Runs); Seen = [long[]]@(); Seq = $null; Stale = $Stale
+        RunId = $RunId; Runs = [string[]]@($Runs); Seen = [string[]]@(); Seq = $null; Stale = $Stale
+        Joined = [string[]]@(); Done = [string[]]@()
     }
 }
 
@@ -359,7 +360,25 @@ function Resolve-AzlSonarOsEventRun {
     $seen = if ($null -ne $run -and $run.ContainsKey('Runs')) { @($run['Runs']) } else { @() }
     $staleCount = if ($null -ne $run -and $run.ContainsKey('Stale')) { [int]$run['Stale'] } else { 0 }
 
-    if ($id -and $id -ne $current) {
+    # Runs that go at the same time (one per node, or per group of nodes): a new run id that starts while the current run is
+    # still open and active is a parallel run. It joins the current run's view: nodes are kept and the runs finish together.
+    $joined = if ($null -ne $run -and $run.ContainsKey('Joined')) { @($run['Joined']) } else { @() }
+    if ($id -and $id -ne $current -and $null -ne $run -and $joined -notcontains $id -and $seen -notcontains $id) {
+        $lastAt = if ($run.ContainsKey('LastEventAt')) { ConvertTo-AzlSonarUtcDate $run['LastEventAt'] } else { $null }
+        $firstAt = if ($run.ContainsKey('Started')) { ConvertTo-AzlSonarUtcDate $run['Started'] } else { $null }
+        # Parallel runs overlap in time: the new run id shows up within two minutes of the current run's span (start to last event).
+        $recent = $null -ne $lastAt -and $null -ne $firstAt -and $null -ne $Evt.when -and $Evt.when -ge $firstAt.AddSeconds(-120) -and $Evt.when -le $lastAt.AddSeconds(120)
+        if ($recent) {
+            $entry = Copy-AzlSonarOsRunEntry -Run $run
+            $entry['Joined'] = [string[]]@(@($joined) + $id)
+            $entry['Runs'] = [string[]]@(@($seen) + $id | Select-Object -Last $script:AzlSonarOsMaxRuns)
+            $Store[$runKey] = $entry
+            $run = $entry; $joined = @($entry['Joined']); $seen = @($entry['Runs'])
+        }
+    }
+    $isParallel = $id -and $joined -contains $id
+
+    if ($id -and $id -ne $current -and -not $isParallel) {
         $startedAt = if ($null -ne $run -and $run.ContainsKey('Started')) { ConvertTo-AzlSonarUtcDate $run['Started'] } else { $null }
         $older = $seen -contains $id -or ($current -and $null -ne $startedAt -and $null -ne $Evt.when -and $Evt.when -lt $startedAt)
         if ($older) {
@@ -381,10 +400,11 @@ function Resolve-AzlSonarOsEventRun {
 
     if ($null -ne $seq) {
         $seenSeq = if ($null -ne $run -and $run.ContainsKey('Seen')) { @($run['Seen']) } else { @() }
-        if ($seenSeq -contains $seq) { return $false }
+        $seenKey = "$id|$seq"
+        if ($seenSeq -contains $seenKey) { return $false }
         if ($null -eq $run) { $run = Get-AzlSonarOsEmptyRun -Evt $Evt -RunId $current -Runs @($seen) }
         $entry = Copy-AzlSonarOsRunEntry -Run $run
-        $entry['Seen'] = [long[]]@(@($seenSeq) + $seq | Select-Object -Last $script:AzlSonarOsMaxSeen)
+        $entry['Seen'] = [string[]]@(@($seenSeq) + $seenKey | Select-Object -Last ($script:AzlSonarOsMaxSeen * 2))
         $top = if ($run.ContainsKey('Seq') -and $null -ne $run['Seq']) { [long]$run['Seq'] } else { [long]::MinValue }
         $entry['Seq'] = [long][Math]::Max($top, [long]$seq)
         $Store[$runKey] = $entry
@@ -437,6 +457,17 @@ function Add-AzlSonarOsConfigEvent {
         if ($new.ContainsKey('Unknown') -and $null -ne $new['Unknown']) { foreach ($k in $new['Unknown'].Keys) { $unknown[$k] = $new['Unknown'][$k] } }
         switch ($evt.state) {
             'RunStarted' {
+                $parallel = $evt.runId -and $new.ContainsKey('Joined') -and @($new['Joined']) -contains $evt.runId
+                if ($parallel) {
+                    # A run that goes beside the current one: add its nodes; keep everything else.
+                    $more = @()
+                    if ($evt.data.ContainsKey('nodes') -and $null -ne $evt.data['nodes']) { $more = @(@($evt.data['nodes']) | ForEach-Object { [string]$_ } | Where-Object { $_ }) }
+                    $have = if ($new.ContainsKey('Nodes') -and $null -ne $new['Nodes']) { @($new['Nodes']) } else { @() }
+                    $new['Nodes'] = [string[]]@(@($have) + @($more | Where-Object { $have -notcontains $_ }))
+                    if (-not $new['Mode'] -and $evt.data.ContainsKey('mode')) { $new['Mode'] = [string]$evt.data['mode'] }
+                    $new['Completed'] = $null; $new['ExitCode'] = $null
+                }
+                else {
                 $names = @()
                 if ($evt.data.ContainsKey('nodes') -and $null -ne $evt.data['nodes']) { $names = @(@($evt.data['nodes']) | ForEach-Object { [string]$_ } | Where-Object { $_ }) }
                 foreach ($n in $names) { if ($Store.Contains($n)) { $Store.Remove($n) } }
@@ -453,7 +484,9 @@ function Add-AzlSonarOsConfigEvent {
                 if (-not $sameRun) { $fresh['Events'] = 1 }
                 foreach ($k in 'RunId', 'Runs', 'Seen', 'Seq', 'Stale', 'Remoting') { if ($new.ContainsKey($k)) { $fresh[$k] = $new[$k] } }
                 if ($sameRun) { $fresh['RunEvents'] = $new['RunEvents']; $fresh['Unknown'] = $new['Unknown'] }
+                foreach ($k in 'Joined', 'Done') { if ($new.ContainsKey($k)) { $fresh[$k] = $new[$k] } }
                 $new = $fresh
+                }
                 $items = @($(if ($new.ContainsKey('RunEvents')) { $new['RunEvents'] }))
                 $unknown = @{}
                 if ($new.ContainsKey('Unknown') -and $null -ne $new['Unknown']) { foreach ($k in $new['Unknown'].Keys) { $unknown[$k] = $new['Unknown'][$k] } }
@@ -481,8 +514,16 @@ function Add-AzlSonarOsConfigEvent {
                 }
             }
             'RunCompleted' {
-                $new['Completed'] = $evt.timestamp
-                $new['ExitCode'] = [int]$(if ($evt.data.ContainsKey('exitCode')) { $evt.data['exitCode'] } else { -1 })
+                $code = [int]$(if ($evt.data.ContainsKey('exitCode')) { $evt.data['exitCode'] } else { -1 })
+                $allRuns = @(@([string]$new['RunId']) + @($(if ($new.ContainsKey('Joined')) { $new['Joined'] })) | Where-Object { $_ })
+                $done = @(@($(if ($new.ContainsKey('Done')) { $new['Done'] })) | Where-Object { $_ })
+                if ($evt.runId -and $done -notcontains $evt.runId) { $done = @($done) + $evt.runId }
+                $new['Done'] = [string[]]@($done)
+                # The view finishes when every parallel run has finished; a failed run keeps the worst exit code.
+                $worst = if ($new.ContainsKey('WorstExit') -and $null -ne $new['WorstExit'] -and [int]$new['WorstExit'] -ne 0) { [int]$new['WorstExit'] } else { $code }
+                $new['WorstExit'] = $worst
+                $remaining = @($allRuns | Where-Object { $done -notcontains $_ })
+                if ($remaining.Count -eq 0) { $new['Completed'] = $evt.timestamp; $new['ExitCode'] = $worst }
                 $new['Level'] = $evt.level
                 if ($evt.data.ContainsKey('mode') -and $evt.data['mode']) { $new['Mode'] = [string]$evt.data['mode'] }
             }
@@ -973,6 +1014,8 @@ function ConvertTo-AzlSonarOsConfigNode {
     $state = 'waiting'; $status = 'notstarted'
     if ($outcome -eq 'NodeConverged') { $state = 'converged'; $status = 'success' }
     elseif ($outcome -eq 'NodeFailed') { $state = 'failed'; $status = 'error' }
+    # A block found by a Plan changed nothing: it shows as a plan with blocked steps ("Planned: N blocked"), not as a failed machine.
+    elseif ($outcome -eq 'NodeBlocked' -and $runMode -eq 'Plan') { $state = 'planned'; $status = 'notstarted' }
     elseif ($outcome -eq 'NodeBlocked') { $state = 'blocked'; $status = 'error' }
     elseif ($events.Count -gt 0) {
         if ($null -ne $last -and $last.state -eq 'NodeRetry') { $state = 'retrying'; $status = 'running' }
@@ -1024,8 +1067,8 @@ function ConvertTo-AzlSonarOsConfigNode {
         $spec = $script:AzlSonarOsStep[$step]
         $verify = if ($st.stage -ne 'waiting') { $st.verifyOnly } else { $verifyDefault -and $step -in 'Hostname', 'ArcRegistration' }
         $treeStatus = switch ($st.stage) {
-            'waiting' { 'notstarted' } 'planned' { 'notstarted' } 'ok' { 'success' } 'info' { 'success' } 'changing' { 'running' }
-            'applied' { 'success' } 'verified' { 'success' } 'failed' { 'error' } 'blocked' { 'error' } 'rolledback' { 'error' } 'refused' { 'error' } 'skipped' { 'skipped' } default { 'notstarted' }
+            'waiting' { 'notstarted' } 'planned' { 'notstarted' } 'ok' { 'success' } 'info' { 'notstarted' } 'changing' { 'running' }
+            'applied' { 'success' } 'verified' { 'success' } 'failed' { 'error' } 'blocked' { if ($runMode -eq 'Plan') { 'notstarted' } else { 'error' } } 'rolledback' { 'error' } 'refused' { 'error' } 'skipped' { 'skipped' } default { 'notstarted' }
         }
         if ($st.stage -in 'rolledback', 'refused') { $treeStatus = 'error' }
         $description = if ($st.evidence) { Protect-AzlSonarText -Text $st.evidence } else { $spec.Description }

@@ -618,6 +618,15 @@ function ConvertTo-AzlSonarSimplifiedNode {
             }
         }
         $jobRawStatus = if ($job.status) { $job.status } elseif ($job.operationStatus) { $job.operationStatus } else { Get-AzlSonarMember $job.deployment 'raw.status' }
+        # Azure ends the job's step list with a step named like the job ("ProvisionOs": "Initialization of Job Type
+        # ProvisionOs is done successfully") and reports it Success as soon as the job starts. Shown as Azure sends it, a green
+        # check closes a job that has barely begun. While the job is running and another step is unfinished, the marker is
+        # shown as not started; it turns green with the job.
+        $marker = @($jobSteps | Where-Object { [string]$_.name -eq 'ProvisionOs' -and [string]$_.description -match 'Initialization of Job Type' }) | Select-Object -Last 1
+        if ($null -ne $marker -and (ConvertTo-AzlSonarStepStatus $jobRawStatus) -notin 'success', 'error') {
+            $unfinished = @($jobSteps | Where-Object { $_ -ne $marker -and (ConvertTo-AzlSonarStepStatus $_.status) -notin 'success', 'skipped' })
+            if ($unfinished.Count -gt 0) { $marker.status = 'NotStarted' }
+        }
         # Azure keeps properties.error from an earlier attempt after the job is resubmitted, while it runs and after it
         # succeeds. The error is current only while the job itself reports failure.
         $jobFailedNow = [string]$job.provisioningState -eq 'Failed' -or (ConvertTo-AzlSonarStepStatus $jobRawStatus) -eq 'error'

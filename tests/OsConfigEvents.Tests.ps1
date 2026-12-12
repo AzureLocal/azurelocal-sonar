@@ -309,6 +309,26 @@ Describe 'Get-AzlSonarOsConfigurationState (the state builder)' {
         $f.nodesFailed | Should -Be 1
         (& $script:Build ($applying + @((New-OscLine -At (Get-OscTime 3) -Node n1 -State NodeBlocked -Level Warning -Evidence 'wait')))).nodes[0].state | Should -Be 'blocked'
     }
+    It 'a block found by a Plan is a plan with a blocked step, not a failed machine or a failed run; the same block in an Apply is still a failure' {
+        $plan = @(
+            (New-OscLine -At (Get-OscTime 0) -Node '*' -State RunStarted -Extra @{ nodes = @('n1', 'n2'); mode = 'Plan' }),
+            (New-OscLine -At (Get-OscTime 1) -Node n1 -State NodeStarted -Method Ztp),
+            (New-OscLine -At (Get-OscTime 2) -Node n1 -State NodeBlocked -Level Warning -Evidence 'operator access')
+        )
+        $p = & $script:Build $plan
+        $p.nodes[0].state | Should -Be 'planned'
+        $p.nodes[0].status | Should -Be 'notstarted'
+        $p.nodesFailed | Should -Be 0
+        $p.status | Should -Not -Be 'error'
+        $apply = @(
+            (New-OscLine -At (Get-OscTime 0) -Node '*' -State RunStarted -Extra @{ nodes = @('n1', 'n2'); mode = 'Apply' }),
+            (New-OscLine -At (Get-OscTime 1) -Node n1 -State NodeStarted -Method Ztp),
+            (New-OscLine -At (Get-OscTime 2) -Node n1 -State NodeBlocked -Level Warning -Evidence 'operator access')
+        )
+        $a = & $script:Build $apply
+        $a.nodes[0].state | Should -Be 'blocked'
+        $a.status | Should -Be 'error'
+    }
     It 'ready only when every node has NodeConverged; Plan mode completion with changes pending is planned, not converged' {
         $both = @(
             (New-OscLine -At (Get-OscTime 0) -Node '*' -State RunStarted -Extra @{ nodes = @('n1', 'n2'); mode = 'Apply' }),
@@ -588,5 +608,31 @@ Describe 'the state shape served to the page (/api/state)' {
         $state.osConfiguration.ready | Should -BeFalse
         $state.provisioning.status | Should -Not -Be 'running' -Because 'OS configuration never keeps Provisioning running'
         @($state.osConfiguration.nodes | Where-Object { $_.runCommands.Count -gt 0 }).Count | Should -Be 0
+    }
+}
+
+Describe 'runs that go at the same time (one per node)' {
+    It 'a second run id that starts while the first is open joins it: both nodes stay, and the view finishes when both runs finish' {
+        $r = InModuleScope AzlSonar {
+            $store = [hashtable]::Synchronized(@{})
+            $l = {
+                param($run, $seq, $node, $state, $at, $extra)
+                '{"timestamp":"2026-12-12T03:04:' + $at + 'Z","runId":"' + $run + '","seq":' + $seq + ',"node":"' + $node + '","state":"' + $state + '"' + $extra + '}'
+            }
+            Add-AzlSonarOsConfigEvent -Store $store -Line (& $l 'run-a' 1 '*' 'RunStarted' '00' ',"nodes":["n1"],"mode":"Apply"')
+            Add-AzlSonarOsConfigEvent -Store $store -Line (& $l 'run-b' 1 '*' 'RunStarted' '01' ',"nodes":["n2"],"mode":"Apply"')
+            Add-AzlSonarOsConfigEvent -Store $store -Line (& $l 'run-a' 2 'n1' 'NodeStarted' '02' '')
+            Add-AzlSonarOsConfigEvent -Store $store -Line (& $l 'run-b' 2 'n2' 'NodeStarted' '02' '')
+            $nodesBefore = @($store.Keys | Where-Object { $_ -in 'n1', 'n2' }).Count
+            Add-AzlSonarOsConfigEvent -Store $store -Line (& $l 'run-a' 3 '*' 'RunCompleted' '10' ',"exitCode":0')
+            $midDone = [bool]$store['*']['Completed']
+            Add-AzlSonarOsConfigEvent -Store $store -Line (& $l 'run-b' 3 '*' 'RunCompleted' '11' ',"exitCode":1')
+            @{ Nodes = $nodesBefore; Mid = $midDone; Done = [bool]$store['*']['Completed']; Exit = $store['*']['ExitCode']; Names = @($store['*']['Nodes']) }
+        }
+        $r.Nodes | Should -Be 2
+        $r.Mid | Should -BeFalse
+        $r.Done | Should -BeTrue
+        $r.Exit | Should -Be 1
+        $r.Names | Should -Contain 'n2'
     }
 }
