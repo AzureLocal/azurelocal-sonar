@@ -1,7 +1,7 @@
 #Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.0.0' }
 Set-StrictMode -Version Latest
 
-# S-20: -StableAddress / stableAddress. One access token per user in a private file, reused at every start, so the address is
+# S-20: the stable address, on by default (-NoStableAddress / stableAddress false turn it off, -NewToken rotates). One access token per user in a private file, reused at every start, so the address is
 # always http://localhost:<port>/. No Azure, no node.
 
 BeforeAll {
@@ -64,9 +64,9 @@ Describe 'stableAddress in the config' {
         }
     }
 
-    It 'is off by default and read when set' {
-        (Read-AzlSonarConfig -Path (Get-StableConfigPath $null)).stableAddress | Should -BeFalse
-        (Read-AzlSonarConfig -Path (Get-StableConfigPath $true)).stableAddress | Should -BeTrue
+    It 'is on by default and read when set' {
+        (Read-AzlSonarConfig -Path (Get-StableConfigPath $null)).stableAddress | Should -BeTrue
+        (Read-AzlSonarConfig -Path (Get-StableConfigPath $false)).stableAddress | Should -BeFalse
     }
 
     It 'must be true or false' {
@@ -80,7 +80,28 @@ Describe 'Start-AzlSonar.ps1 -StableAddress' {
         $path = Join-Path $script:SonarRepoRoot 'Start-AzlSonar.ps1'
         $tokens = $null; $errors = $null
         $ast = [System.Management.Automation.Language.Parser]::ParseFile($path, [ref]$tokens, [ref]$errors)
-        @($ast.ParamBlock.Parameters | ForEach-Object { $_.Name.VariablePath.UserPath }) | Should -Contain 'StableAddress'
+        $names = @($ast.ParamBlock.Parameters | ForEach-Object { $_.Name.VariablePath.UserPath })
+        foreach ($n in 'StableAddress', 'NoStableAddress', 'NewToken') { $names | Should -Contain $n }
+        (Get-Content -LiteralPath $path -Raw) | Should -Match 'serverParameters\.NewToken'
         (Get-Content -LiteralPath $path -Raw) | Should -Match 'serverParameters\.StableAddress'
+    }
+}
+
+Describe 'the stable address is the default and can be turned off' {
+    It 'is on with no setting, off with -NoStableAddress or config false, back on with -StableAddress' {
+        InModuleScope AzlSonar { Resolve-AzlSonarStableAddress } | Should -BeTrue
+        InModuleScope AzlSonar { Resolve-AzlSonarStableAddress -Off } | Should -BeFalse
+        InModuleScope AzlSonar { Resolve-AzlSonarStableAddress -ConfigValue $false } | Should -BeFalse
+        InModuleScope AzlSonar { Resolve-AzlSonarStableAddress -ConfigValue $false -Force } | Should -BeTrue
+        { InModuleScope AzlSonar { Resolve-AzlSonarStableAddress -Force -Off } } | Should -Throw '*not both*'
+    }
+
+    It '-NewToken makes a different token and stores it' {
+        $path = Join-Path $TestDrive 'rotate.token'
+        $first = InModuleScope AzlSonar -Parameters @{ P = $path } { param($P) Get-AzlSonarStableToken -Path $P }
+        $second = InModuleScope AzlSonar -Parameters @{ P = $path } { param($P) Get-AzlSonarStableToken -Path $P -Rotate }
+        $second | Should -Not -Be $first
+        [System.IO.File]::ReadAllText($path) | Should -BeExactly $second
+        InModuleScope AzlSonar -Parameters @{ P = $path } { param($P) Get-AzlSonarStableToken -Path $P } | Should -BeExactly $second
     }
 }

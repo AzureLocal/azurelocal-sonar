@@ -257,7 +257,7 @@ function Test-AzlSonarConfig {
     }
     $stableAddress = Get-AzlSonarMember $Config 'stableAddress'
     if ($null -ne $stableAddress -and $stableAddress -isnot [bool]) {
-        $problems.Add('stableAddress must be true or false (true keeps one access token per user so the address is always http://localhost:<port>/).')
+        $problems.Add('stableAddress must be true or false (false: a new access token at every start, for a shared machine).')
     }
     $tokenFile = Get-AzlSonarMember $Config 'tokenFile'
     if ($null -ne $tokenFile) {
@@ -531,7 +531,7 @@ function Read-AzlSonarConfig {
         sourceKind     = $sourceKind
         # The per-start access token (on by default; false is for a single-user machine only) and the live streams served at once.
         accessToken    = [bool](Get-AzlSonarMember $raw 'accessToken' $true)
-        stableAddress  = [bool](Get-AzlSonarMember $raw 'stableAddress' $false)
+        stableAddress  = [bool](Get-AzlSonarMember $raw 'stableAddress' $true)
         tokenFile      = $tokenFile
         maxEventStreams = [int](Get-AzlSonarMember $raw 'maxEventStreams' 4)
     }

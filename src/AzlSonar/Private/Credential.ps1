@@ -17,6 +17,20 @@ function Assert-AzlSonarAzContext {
     }
 }
 
+function Test-AzlSonarAzSignedIn {
+    <#
+    .SYNOPSIS
+        True when Az.Accounts is loaded or available and an account is signed in. Never throws, never prompts.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param()
+
+    if (-not (Get-Command -Name Get-AzContext -ErrorAction SilentlyContinue)) { return $false }
+    try { $context = Get-AzContext -ErrorAction SilentlyContinue } catch { return $false }
+    return ($null -ne $context -and $null -ne (Get-AzlSonarMember $context 'Account'))
+}
+
 function Test-AzlSonarBuiltInAdministrator {
     <#
     .SYNOPSIS

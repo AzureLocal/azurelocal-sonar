@@ -1003,11 +1003,22 @@ function Start-AzlSonarServer {
     .PARAMETER Force
         With -TokenFile or tokenFile: replace an existing file that is not a Sonar token file (without it such a file is refused).
     .PARAMETER StableAddress
-        Keep one access token per user in a private file and the browser's sign-in for a year, so the address is always
-        http://localhost:<port>/ (bookmark it). Also stableAddress: true in the config. Delete the file to change the token.
+        The default: one access token per user in a private file and the browser's sign-in for a year, so the address is always
+        http://localhost:<port>/ (bookmark it). Give it to override stableAddress: false in the config.
+    .PARAMETER NoStableAddress
+        Turn the stable address off (also stableAddress: false in the config): a new token at every start, as on a shared machine.
+    .PARAMETER NewToken
+        Make a new stable token now (the old one stops working, and every browser signs in again).
     .PARAMETER Discover
-        No config file: find the Azure Local deployment in the signed-in Azure account (read-only) and follow it, including one
-        started by hand with Azure CLI or the portal. Not with -ConfigPath or -InfrastructureFile.
+        Find the Azure Local deployment in the signed-in Azure account (read-only) and follow it, including one started by hand
+        with Azure CLI or the portal. Happens by itself when there is no config and an Azure sign-in; the switch is for clarity.
+        Not with -ConfigPath or -InfrastructureFile.
+    .PARAMETER NoDiscover
+        Never discover by itself: with no config, print the ways to configure Sonar instead.
+    .PARAMETER Cluster
+        Discovery: follow this cluster (by name) and do not ask which. Not with -ConfigPath or -InfrastructureFile.
+    .PARAMETER NodeAddress
+        Discovery: name=address pairs that override the address Azure reports for a node (for example node01=192.0.2.11).
     .EXAMPLE
         Start-AzlSonarServer -ConfigPath ./config/clus01.json -Record ./recordings/clus01.jsonl
     .EXAMPLE
@@ -1079,9 +1090,24 @@ function Start-AzlSonarServer {
         # S-20: keep one access token per user (a private file) and the browser's sign-in for a year, so the address is always http://localhost:<port>/.
         [switch]$StableAddress,
 
-        # S-21/S-22: no config file; find the Azure Local deployment in the signed-in Azure account (read-only) and follow it.
+        # Turn the stable address (the default) off: a new token at every start.
+        [switch]$NoStableAddress,
+
+        # Make a new stable token now.
+        [switch]$NewToken,
+
+        # S-21/S-22: find the Azure Local deployment in the signed-in Azure account (read-only) and follow it. Automatic with no config.
         [Parameter(ParameterSetName = 'Live')]
-        [switch]$Discover
+        [switch]$Discover,
+
+        [Parameter(ParameterSetName = 'Live')]
+        [switch]$NoDiscover,
+
+        [Parameter(ParameterSetName = 'Live')]
+        [string]$Cluster,
+
+        [Parameter(ParameterSetName = 'Live')]
+        [string[]]$NodeAddress
     )
 
     $ErrorActionPreference = 'Stop'
@@ -1104,17 +1130,23 @@ function Start-AzlSonarServer {
     }
     else {
         if ($ConfigPath -and $InfrastructureFile) { throw 'Give -ConfigPath or -InfrastructureFile, not both.' }
-        if ($Discover -and ($ConfigPath -or $InfrastructureFile)) { throw '-Discover finds the deployment itself: do not give -ConfigPath or -InfrastructureFile.' }
-        if (-not $ConfigPath -and -not $InfrastructureFile -and -not $Discover) { throw (Get-AzlSonarNoConfigMessage) }
+        if (($Discover -or $Cluster) -and ($ConfigPath -or $InfrastructureFile)) { throw '-Discover and -Cluster find the deployment themselves: do not give -ConfigPath or -InfrastructureFile (a config file always wins).' }
+        if ($Discover -and $NoDiscover) { throw 'Give -Discover or -NoDiscover, not both.' }
+        $doDiscover = [bool]$Discover -or [bool]$Cluster
+        if (-not $ConfigPath -and -not $InfrastructureFile -and -not $doDiscover) {
+            # No config: discover by itself when there is an Azure sign-in, unless -NoDiscover.
+            if (-not $NoDiscover -and (Test-AzlSonarAzSignedIn)) { $doDiscover = $true }
+            else { throw (Get-AzlSonarNoConfigMessage) }
+        }
         $readArguments = @{}
         if ($PSBoundParameters.ContainsKey('PollSeconds')) { $readArguments.PollSeconds = $PollSeconds }
-        if ($Discover) {
+        if ($doDiscover) {
             # Needs the Azure sign-in first: the deployment is found in Azure, read-only.
             Assert-AzlSonarAzContext
             $found = Find-AzlSonarDeployment
-            $selected = Select-AzlSonarDiscoveredDeployment -Deployment $found
+            $selected = Select-AzlSonarDiscoveredDeployment -Deployment $found -ClusterName $Cluster -Ask:(Test-AzlSonarInteractiveSession)
             Write-Information -MessageData ("Found the deployment of cluster '{0}' in resource group '{1}' ({2})." -f $selected.ClusterName, $selected.ResourceGroup, $selected.StateText) -InformationAction Continue
-            $config = Read-AzlSonarConfig -Json (New-AzlSonarDiscoveredConfigJson -Deployment $selected) @readArguments
+            $config = Read-AzlSonarConfig -Json (New-AzlSonarDiscoveredConfigJson -Deployment $selected -NodeAddress $NodeAddress) @readArguments
         }
         else {
             $config = if ($InfrastructureFile) { Read-AzlSonarConfig -InfrastructureFile $InfrastructureFile @readArguments } else { Read-AzlSonarConfig -Path $ConfigPath @readArguments }
@@ -1253,10 +1285,11 @@ function Start-AzlSonarServer {
     }
     $server.MaxEventStreams = $maxStreams
     $accessToken = ''
-    $stable = [bool]$StableAddress
-    if ($PSCmdlet.ParameterSetName -eq 'Live' -and [bool](Get-AzlSonarMember $config 'stableAddress' $false)) { $stable = $true }
+    # The stable address is the default; -NoStableAddress or stableAddress: false turns it off, -StableAddress turns it back on.
+    $configStable = if ($PSCmdlet.ParameterSetName -eq 'Live') { [bool](Get-AzlSonarMember $config 'stableAddress' $true) } else { $true }
+    $stable = Resolve-AzlSonarStableAddress -ConfigValue $configStable -Force:$StableAddress -Off:$NoStableAddress
     if ($tokenOn) {
-        $accessToken = if ($stable) { Get-AzlSonarStableToken } else { New-AzlSonarAccessToken }
+        $accessToken = if ($stable) { Get-AzlSonarStableToken -Rotate:$NewToken } else { New-AzlSonarAccessToken }
         $server.StableAddress = $stable
         $server.Token = $accessToken
         # Masked like a password in everything Sonar stores, serves or records.

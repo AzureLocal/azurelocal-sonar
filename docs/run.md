@@ -187,21 +187,23 @@ Sign in first (`Connect-AzAccount`) and the same start shows both: the Azure pol
 
 **Access:** read access to the event file's folder. Nothing else.
 
-## Find the deployment yourself (-Discover)
+## Find the deployment yourself (automatic discovery)
 
-With no config file and no infrastructure file, Sonar can find the deployment in Azure:
+With no config file and no infrastructure file, Sonar finds the deployment in Azure by itself, as long as you are signed in:
 
 ```powershell
 Connect-AzAccount
-./Start-AzlSonar.ps1 -Discover -StableAddress
+./Start-AzlSonar.ps1
 ```
 
-Sonar reads (GET only) the Azure Local cluster resources and their deployment settings in the subscriptions your sign-in can list. A deployment that is running now wins (the newest, when several are). It also works when nobody used the toolkit scripts: a Validate or Deploy started by hand with Azure CLI, the portal or an ARM template is the same to Sonar, because the steps, errors and timings come from Azure's deployment settings. The cluster, the resource group and the machine names come from Azure, and the toolkit's event files are read from the toolkit's default events folder, so a toolkit run adds its own checks there.
+Sonar reads (GET only) the Azure Local cluster resources and their deployment settings in the subscriptions your sign-in can list. A deployment that is running now wins (the newest, when several are). It also works when nobody used the toolkit scripts: a Validate or Deploy started by hand with Azure CLI, the portal or an ARM template is the same to Sonar, because the steps, errors and timings come from Azure's deployment settings. The cluster, the resource group and the machines come from Azure, and the toolkit's event files are read from the toolkit's default events folder, so a toolkit run adds its own checks there.
 
-- **When it cannot choose.** Several clusters and none deploying: Sonar lists their names and stops. Use `-InfrastructureFile` or `-ConfigPath` for the one you want.
-- **Node logs.** A node's address is its host name. No account is asked for: the log reader uses `-Credential` when you give it, else the current Windows identity. If the host name does not resolve, the node log pane says so and everything Azure reports still shows.
+- **Overrides.** A config file (`-ConfigPath`, `-InfrastructureFile`) always wins over discovery. `-Cluster <name>` follows that cluster and does not ask. `-NoDiscover` turns discovery off (with no config Sonar then prints the ways to configure it). `-Discover` is the same as the default, for clarity.
+- **Several clusters.** The one deploying right now wins. If none is, Sonar lists them and asks you to pick one by number (in a non-interactive session it stops and lists them: use `-Cluster`).
+- **Node addresses.** Sonar uses the IPv4 address Azure reports for a machine (on the cluster's reported nodes, else on its Arc machine), skipping loopback and link-local addresses; with none it uses the host name. `-NodeAddress node01=192.0.2.11` (`name=address`) overrides either. Unverified against a live run: the places Azure carries the address are taken from the API reference.
+- **Node logs.** No account is asked for: the log reader uses `-Credential` when you give it, else the current Windows identity. If the address does not work, the node log pane says so and everything Azure reports still shows.
 - **Not found yet.** The cluster resource exists once the machines are Arc-registered and the cluster resource is created. Before that there is nothing in Azure to find: start Sonar again then.
-- **Evidence.** Built from the ARM reference; not yet verified against a live hand-run deployment (plan items S-21 and S-22).
+- **Evidence.** Built from the ARM reference and tested with mocked answers; not yet verified against a live hand-run deployment (plan items S-21 and S-22).
 
 ## Look at a deployed cluster
 
@@ -267,14 +269,14 @@ Connect-AzAccount -ServicePrincipal -Tenant $tenantId -Credential $spCredential 
 ### What protects the page
 
 - **Loopback only.** Sonar listens on `localhost` and `127.0.0.1` only, answers requests from this machine only, and accepts only `GET`.
-- **An access token, on by default.** At start Sonar makes a random token (32 hex characters). The URL it prints and opens, `http://localhost:<port>/?t=<token>`, carries it once; Sonar answers with a cookie (`sonar_t`, `HttpOnly`, `SameSite=Strict`) and redirects to the same address without the token, so it stays out of the address bar and the history. Every other request, the page and every `/api` route included, needs that cookie and gets 401 without it. The token is new at every start, is never logged, recorded, exported or shown (it is masked like a password), and is compared in constant time.
+- **An access token, on by default.** Sonar keeps one random token (32 hex characters) per user (the stable address, below); with `-NoStableAddress` it makes a new one at every start. The URL it prints and opens, `http://localhost:<port>/?t=<token>`, carries it once; Sonar answers with a cookie (`sonar_t`, `HttpOnly`, `SameSite=Strict`) and redirects to the same address without the token, so it stays out of the address bar and the history. Every other request, the page and every `/api` route included, needs that cookie and gets 401 without it. The token is new at every start, is never logged, recorded, exported or shown (it is masked like a password), and is compared in constant time.
 - **Host and Origin checks.** A request must name `localhost`, `127.0.0.1` or `[::1]` with Sonar's port in its `Host` header (anything else gets 400), and an `Origin` header, when there is one, must be Sonar's own (anything else gets 403). That defeats DNS rebinding, where a web page on the internet gets your browser to talk to a name that points at your own machine.
 - **Browser hardening.** Every response carries `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY` and a `Content-Security-Policy` that allows only Sonar's own files (no inline script or style). The page writes data into the DOM as text, and follows a link from the back end only when it is `https` on `azurelocal.cloud`, `learn.microsoft.com` or `github.com`. Only a fixed list of files is served.
 - **Limits.** At most 4 live streams at once (`maxEventStreams`, 429 beyond it), one `/api/logs` answer is capped at 2000 lines and about 2 MB, and `since` must be a whole number.
 
 ### What an operator should know
 
-- **A stable address.** `-StableAddress` (or `stableAddress: true`) keeps one access token per user in a file only that user can read (Windows `%LOCALAPPDATA%\AzlSonar\access.token`, Linux `~/.local/state/azlsonar/access.token`), uses it at every start and keeps the browser's sign-in for a year. Sonar prints and tells everyone the same address, `http://localhost:8642/` (use `-Port` for another, fixed port). The browser Sonar opens is signed in; for another browser or account, the token in that file is the one-time key (`?t=`). Another account on the machine has no token and no cookie, so it still gets 401. Delete the file to change the token.
+- **A stable address, by default.** Sonar keeps one access token per user in a file only that user can read (Windows `%LOCALAPPDATA%\AzlSonar\access.token`, Linux `~/.local/state/azlsonar/access.token`; `AZLSONAR_STATE_DIR` moves the folder), uses it at every start and keeps the browser's sign-in for a year. Sonar prints and tells everyone the same address, `http://localhost:8642/` (use `-Port` for another, fixed port). The browser Sonar opens is signed in; for another browser or account, the token in that file is the key (`?t=`). Another account on the machine has no token and no cookie, so it still gets 401. `-NewToken` makes a new token (every browser signs in again). On a shared machine use `-NoStableAddress` (or `stableAddress: false`): a new token at every start, as before.
 
 - **Loopback is not a security boundary on a shared host.** On a jump host every signed-in account (and every program they run) can reach `localhost`. The access token is what keeps another account out: do not paste the printed URL into a shared chat, a ticket or a screen share, and do not leave Sonar running unattended. If you start Sonar with `-NoAccessToken` (or `accessToken: false`), any local account can read the page: use that on a single-user machine only.
 - **The page shows addresses.** Details lists the nodes' management addresses, the resource group and the first 8 characters of the subscription, and the logs hold whatever the nodes log (secrets are masked, not guaranteed absent). Treat the page and the export like the deployment itself.

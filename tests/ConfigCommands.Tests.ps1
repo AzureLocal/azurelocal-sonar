@@ -228,7 +228,7 @@ Describe 'Starting with no arguments' {
         $empty = Join-Path $TestDrive 'emptydir'
         $null = New-Item -ItemType Directory -Path $empty
         Push-Location $empty
-        try { $out = (& pwsh -NoProfile -NonInteractive -File $script 6>&1 2>&1 | Out-String) }
+        try { $out = (& pwsh -NoProfile -NonInteractive -File $script -NoDiscover 6>&1 2>&1 | Out-String) }
         finally { Pop-Location }
         $out | Should -Match '-InfrastructureFile \./infrastructure\.yml'
         $out | Should -Match 'Interactive'

@@ -24,9 +24,10 @@
   // removed when Sonar stops), so a script or an agent can read it instead of scraping the launch output. Relative to this file.
   // Start-AzlSonar.ps1 -TokenFile overrides it. Not with accessToken false. Left out here: the example runs unchanged.
   // "tokenFile": "./sonar.token",
-  // Optional, default false. true keeps ONE access token per user in a private file and the browser's sign-in for a year, so the
-  // address is always http://localhost:<port>/ and works after a restart. -StableAddress does the same. Left out here.
-  // "stableAddress": true,
+  // Optional, default true. One access token per user in a private file and the browser's sign-in for a year, so the address is
+  // always http://localhost:<port>/ and works after a restart. false: a new token at every start (shared machine). -NoStableAddress
+  // does the same; -NewToken rotates the token. Left out here.
+  // "stableAddress": false,
   // Optional, default 4 (1 to 50). Live browser streams served at once; more get 429 and the page polls instead.
   "maxEventStreams": 4,
   // Optional, default 20. Seconds between Azure polls, 5 to 3600. Start-AzlSonar.ps1 -PollSeconds overrides it.

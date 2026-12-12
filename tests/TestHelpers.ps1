@@ -12,6 +12,8 @@ $script:SonarManifest = Join-Path -Path $script:SonarModuleRoot -ChildPath 'AzlS
 $script:SonarExampleConfig = Join-Path -Path $script:SonarRepoRoot -ChildPath 'examples/sonar.config.example.json'
 
 function Import-SonarTestModule {
+    # Tests never touch the real per-user stable token or sign in to a real Azure.
+    if (-not $env:AZLSONAR_STATE_DIR -or $env:AZLSONAR_STATE_DIR -notlike '*sonar-test-state*') { $env:AZLSONAR_STATE_DIR = Join-Path -Path ([System.IO.Path]::GetTempPath()) -ChildPath ('sonar-test-state-' + [guid]::NewGuid().ToString('N')) }
     # Az.Accounts may be missing on a build agent; Pester can only mock a command that exists.
     if (-not (Get-Command -Name Invoke-AzRestMethod -ErrorAction SilentlyContinue)) {
         $stub = {
