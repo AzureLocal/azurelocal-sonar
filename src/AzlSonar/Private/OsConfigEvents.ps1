@@ -364,12 +364,11 @@ function Resolve-AzlSonarOsEventRun {
     # still open and active is a parallel run. It joins the current run's view: nodes are kept and the runs finish together.
     $joined = if ($null -ne $run -and $run.ContainsKey('Joined')) { @($run['Joined']) } else { @() }
     if ($id -and $id -ne $current -and $null -ne $run -and $joined -notcontains $id -and $seen -notcontains $id) {
-        $open = -not $run.ContainsKey('Completed') -or $null -eq $run['Completed']
         $lastAt = if ($run.ContainsKey('LastEventAt')) { ConvertTo-AzlSonarUtcDate $run['LastEventAt'] } else { $null }
         $firstAt = if ($run.ContainsKey('Started')) { ConvertTo-AzlSonarUtcDate $run['Started'] } else { $null }
         # Parallel runs overlap in time: the new run id shows up within two minutes of the current run's span (start to last event).
         $recent = $null -ne $lastAt -and $null -ne $firstAt -and $null -ne $Evt.when -and $Evt.when -ge $firstAt.AddSeconds(-120) -and $Evt.when -le $lastAt.AddSeconds(120)
-        if ($open -and $recent) {
+        if ($recent) {
             $entry = Copy-AzlSonarOsRunEntry -Run $run
             $entry['Joined'] = [string[]]@(@($joined) + $id)
             $entry['Runs'] = [string[]]@(@($seen) + $id | Select-Object -Last $script:AzlSonarOsMaxRuns)
@@ -466,6 +465,7 @@ function Add-AzlSonarOsConfigEvent {
                     $have = if ($new.ContainsKey('Nodes') -and $null -ne $new['Nodes']) { @($new['Nodes']) } else { @() }
                     $new['Nodes'] = [string[]]@(@($have) + @($more | Where-Object { $have -notcontains $_ }))
                     if (-not $new['Mode'] -and $evt.data.ContainsKey('mode')) { $new['Mode'] = [string]$evt.data['mode'] }
+                    $new['Completed'] = $null; $new['ExitCode'] = $null
                 }
                 else {
                 $names = @()
