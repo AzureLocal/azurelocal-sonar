@@ -1,3 +1,4 @@
+#Requires -Version 7.0
 <#
 .SYNOPSIS
     Starts AzL Sonar: a real-time, read-only monitor for an Azure Local deployment, in your browser. Can record the run
@@ -189,7 +190,7 @@ param(
     [switch]$Autoplay
 )
 
-# PowerShell 7.4 or newer (a #Requires line would stop an older shell with a longer message): one clear line, then stop.
+# PowerShell 7.4 or newer (the #Requires line above is the fleet minimum, 7.0): one clear line, then stop.
 if ($PSVersionTable.PSVersion -lt [version]'7.4') {
     [Console]::Error.WriteLine("AzL Sonar needs PowerShell 7.4 or newer; this is $($PSVersionTable.PSVersion). Install PowerShell 7 (winget install Microsoft.PowerShell) and start it with pwsh.")
     exit 1

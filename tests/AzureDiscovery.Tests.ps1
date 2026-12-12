@@ -144,7 +144,7 @@ Describe 'Start-AzlSonar.ps1 -Discover' {
         $text | Should -Match 'find the deployment themselves'
         foreach ($n in 'NoDiscover', 'Cluster', 'NodeAddress') { @($ast.ParamBlock.Parameters | ForEach-Object { $_.Name.VariablePath.UserPath }) | Should -Contain $n }
         $text | Should -Match 'Test-AzlSonarAzSignedIn'
-        $text | Should -Not -Match '(?m)^#Requires'
+        $text | Should -Match '(?m)^#Requires -Version 7\.0'
         $text | Should -Match 'needs PowerShell 7\.4 or newer'
         (InModuleScope AzlSonar { Get-AzlSonarNoConfigMessage }) | Should -Match '-Discover'
     }
