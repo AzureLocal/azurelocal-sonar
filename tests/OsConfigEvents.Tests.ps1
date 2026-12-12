@@ -610,3 +610,29 @@ Describe 'the state shape served to the page (/api/state)' {
         @($state.osConfiguration.nodes | Where-Object { $_.runCommands.Count -gt 0 }).Count | Should -Be 0
     }
 }
+
+Describe 'runs that go at the same time (one per node)' {
+    It 'a second run id that starts while the first is open joins it: both nodes stay, and the view finishes when both runs finish' {
+        $r = InModuleScope AzlSonar {
+            $store = [hashtable]::Synchronized(@{})
+            $l = {
+                param($run, $seq, $node, $state, $at, $extra)
+                '{"timestamp":"2026-12-12T03:04:' + $at + 'Z","runId":"' + $run + '","seq":' + $seq + ',"node":"' + $node + '","state":"' + $state + '"' + $extra + '}'
+            }
+            Add-AzlSonarOsConfigEvent -Store $store -Line (& $l 'run-a' 1 '*' 'RunStarted' '00' ',"nodes":["n1"],"mode":"Apply"')
+            Add-AzlSonarOsConfigEvent -Store $store -Line (& $l 'run-b' 1 '*' 'RunStarted' '01' ',"nodes":["n2"],"mode":"Apply"')
+            Add-AzlSonarOsConfigEvent -Store $store -Line (& $l 'run-a' 2 'n1' 'NodeStarted' '02' '')
+            Add-AzlSonarOsConfigEvent -Store $store -Line (& $l 'run-b' 2 'n2' 'NodeStarted' '02' '')
+            $nodesBefore = @($store.Keys | Where-Object { $_ -in 'n1', 'n2' }).Count
+            Add-AzlSonarOsConfigEvent -Store $store -Line (& $l 'run-a' 3 '*' 'RunCompleted' '10' ',"exitCode":0')
+            $midDone = [bool]$store['*']['Completed']
+            Add-AzlSonarOsConfigEvent -Store $store -Line (& $l 'run-b' 3 '*' 'RunCompleted' '11' ',"exitCode":1')
+            @{ Nodes = $nodesBefore; Mid = $midDone; Done = [bool]$store['*']['Completed']; Exit = $store['*']['ExitCode']; Names = @($store['*']['Nodes']) }
+        }
+        $r.Nodes | Should -Be 2
+        $r.Mid | Should -BeFalse
+        $r.Done | Should -BeTrue
+        $r.Exit | Should -Be 1
+        $r.Names | Should -Contain 'n2'
+    }
+}
