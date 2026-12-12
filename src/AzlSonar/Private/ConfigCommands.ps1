@@ -532,6 +532,9 @@ AzL Sonar needs to know which cluster to watch, and found no config. Pick one of
   3. By hand: copy examples/sonar.config.commented.jsonc (every key explained), fill it in, then
        ./Start-AzlSonar.ps1 -ConfigPath ./config/sonar.config.json
 
+Or with no file at all, to find the deployment in your Azure sign-in (including one started by hand):
+       ./Start-AzlSonar.ps1 -Discover
+
 To only replay a recording: ./Start-AzlSonar.ps1 -Replay ./recordings/<file>.jsonl
 '@
 }

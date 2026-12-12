@@ -469,3 +469,29 @@ Describe '/api/details never carries a path, a full subscription id, a secret na
         ($state | ConvertFrom-Json).cluster | Should -Be $script:HostileCluster
     }
 }
+
+Describe 'Stable address cookie (S-20)' {
+    BeforeAll {
+        $script:S = Get-SecServer -Token $script:Token
+        $script:Stable = Get-SecServer -Token $script:Token
+        $script:Stable.StableAddress = $true
+    }
+
+    It 'a stable address keeps the sign-in for a year, and still sets no cookie for a wrong token' {
+        $r = Invoke-SecRequest -Server $script:Stable -PathAndQuery "/?t=$($script:Token)"
+        $r.Status | Should -Be 302
+        $r.Headers['Location'] | Should -Be '/'
+        $r.Headers['Set-Cookie'] | Should -Be "sonar_t=$($script:Token); HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000"
+        $bad = Invoke-SecRequest -Server $script:Stable -PathAndQuery '/?t=00000000000000000000000000000000'
+        $bad.Status | Should -Be 401
+        $bad.Headers.ContainsKey('Set-Cookie') | Should -BeFalse
+    }
+
+    It 'a stable address still refuses a request with no cookie' {
+        (Invoke-SecRequest -Server $script:Stable -PathAndQuery '/').Status | Should -Be 401
+    }
+
+    It 'the default keeps a session cookie (no Max-Age)' {
+        (Invoke-SecRequest -Server $script:S -PathAndQuery "/?t=$($script:Token)").Headers['Set-Cookie'] | Should -Not -Match 'Max-Age'
+    }
+}

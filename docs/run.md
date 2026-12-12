@@ -187,6 +187,22 @@ Sign in first (`Connect-AzAccount`) and the same start shows both: the Azure pol
 
 **Access:** read access to the event file's folder. Nothing else.
 
+## Find the deployment yourself (-Discover)
+
+With no config file and no infrastructure file, Sonar can find the deployment in Azure:
+
+```powershell
+Connect-AzAccount
+./Start-AzlSonar.ps1 -Discover -StableAddress
+```
+
+Sonar reads (GET only) the Azure Local cluster resources and their deployment settings in the subscriptions your sign-in can list. A deployment that is running now wins (the newest, when several are). It also works when nobody used the toolkit scripts: a Validate or Deploy started by hand with Azure CLI, the portal or an ARM template is the same to Sonar, because the steps, errors and timings come from Azure's deployment settings. The cluster, the resource group and the machine names come from Azure, and the toolkit's event files are read from the toolkit's default events folder, so a toolkit run adds its own checks there.
+
+- **When it cannot choose.** Several clusters and none deploying: Sonar lists their names and stops. Use `-InfrastructureFile` or `-ConfigPath` for the one you want.
+- **Node logs.** A node's address is its host name. No account is asked for: the log reader uses `-Credential` when you give it, else the current Windows identity. If the host name does not resolve, the node log pane says so and everything Azure reports still shows.
+- **Not found yet.** The cluster resource exists once the machines are Arc-registered and the cluster resource is created. Before that there is nothing in Azure to find: start Sonar again then.
+- **Evidence.** Built from the ARM reference; not yet verified against a live hand-run deployment (plan items S-21 and S-22).
+
 ## Look at a deployed cluster
 
 **When:** the cluster is deployed and you want to see its state without touching it.
@@ -257,6 +273,8 @@ Connect-AzAccount -ServicePrincipal -Tenant $tenantId -Credential $spCredential 
 - **Limits.** At most 4 live streams at once (`maxEventStreams`, 429 beyond it), one `/api/logs` answer is capped at 2000 lines and about 2 MB, and `since` must be a whole number.
 
 ### What an operator should know
+
+- **A stable address.** `-StableAddress` (or `stableAddress: true`) keeps one access token per user in a file only that user can read (Windows `%LOCALAPPDATA%\AzlSonar\access.token`, Linux `~/.local/state/azlsonar/access.token`), uses it at every start and keeps the browser's sign-in for a year. Sonar prints and tells everyone the same address, `http://localhost:8642/` (use `-Port` for another, fixed port). The browser Sonar opens is signed in; for another browser or account, the token in that file is the one-time key (`?t=`). Another account on the machine has no token and no cookie, so it still gets 401. Delete the file to change the token.
 
 - **Loopback is not a security boundary on a shared host.** On a jump host every signed-in account (and every program they run) can reach `localhost`. The access token is what keeps another account out: do not paste the printed URL into a shared chat, a ticket or a screen share, and do not leave Sonar running unattended. If you start Sonar with `-NoAccessToken` (or `accessToken: false`), any local account can read the page: use that on a single-user machine only.
 - **The page shows addresses.** Details lists the nodes' management addresses, the resource group and the first 8 characters of the subscription, and the logs hold whatever the nodes log (secrets are masked, not guaranteed absent). Treat the page and the export like the deployment itself.

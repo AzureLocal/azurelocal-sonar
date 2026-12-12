@@ -185,6 +185,8 @@ There is nothing to install: no service, no database, no build step.
 | `-NoAccessToken` | off | Turn the per-start access token off (also `accessToken: false` in the config). For a single-user machine only: any account on this machine can then read the page. |
 | `-TokenFile` | (none) | Write the access token, and only the token, to this file (readable by the current user only; removed when Sonar stops) so a script, a pipeline step or an agent can read it without scraping the launch output; the launch output then shows the path and not the token. Also `tokenFile` in the config. Refused over a file that is not a Sonar token file unless `-Force`. See [the API](docs/api.md#the-token-file). |
 | `-Force` | off | With `-TokenFile`: replace an existing file that is not a Sonar token file. |
+| `-StableAddress` | off | Keep one access token per user in a private file and the browser's sign-in for a year, so the address is always `http://localhost:8642/` (bookmark it) and survives a restart. Also `stableAddress: true` in the config. Another account on the machine still has no token. Delete `%LOCALAPPDATA%\AzlSonar\access.token` (Linux: `~/.local/state/azlsonar/access.token`) to change the token. |
+| `-Discover` | off | No config file: find the Azure Local deployment in the signed-in Azure account (read-only) and follow it, including one started by hand with Azure CLI or the portal. See [Running Sonar](docs/run.md#find-the-deployment-yourself--discover). Not with `-ConfigPath` or `-InfrastructureFile`. |
 | `-Record` | (none) | Also append the run to this recording file (JSON Lines). See [Record and replay](#record-and-replay). A normal recording keeps identifiers (GUIDs, IP addresses, host and cluster names). |
 | `-Publishable` | off | With `-Record`: also replace every identifier with a stable pseudonym, so the recording can be shared. Needs a new file. See [Share a recording](#share-a-recording-publishable). |
 | `-ExtraTerm` | (none) | With `-Publishable`: extra strings that must never appear (a company or site name). |
@@ -318,6 +320,7 @@ Unknown fields are ignored. Sonar validates the file at start and lists every pr
 | `pollSeconds` | no | `20` | Azure poll interval, 5 to 3600 seconds. |
 | `accessToken` | no | `true` | `false` turns the per-start access token off (single-user machine only). `-NoAccessToken` does the same. |
 | `tokenFile` | no | (none) | File the access token is written to at start (user-only, removed at stop); relative to the config file. `-TokenFile` overrides it. Not with `accessToken: false`. See [the API](docs/api.md#the-token-file). |
+| `stableAddress` | no | `false` | `true` keeps one access token per user in a private file and the browser's sign-in for a year, so the address is always `http://localhost:<port>/`. `-StableAddress` does the same. |
 | `maxEventStreams` | no | `4` | Live browser streams served at once, 1 to 50; more get 429 and the page polls. |
 | `nodes` | yes | | At least one node. |
 | `nodes[].name` | yes | | Host name, unique. |

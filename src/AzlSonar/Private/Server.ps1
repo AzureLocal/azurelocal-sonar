@@ -789,7 +789,7 @@ function Invoke-AzlSonarHttpRequest {
                     if (@($query).Count -gt 0) { $target += '?' + (@($query) -join '&') }
                     Send-AzlSonarHttpResponse -Response $response -StatusCode 302 -ContentType 'text/plain; charset=utf-8' -Body '' -Header @{
                         Location     = $target
-                        'Set-Cookie' = "sonar_t=$token; HttpOnly; SameSite=Strict; Path=/"
+                        'Set-Cookie' = "sonar_t=$token; HttpOnly; SameSite=Strict; Path=/$(if ($Server['StableAddress']) { '; Max-Age=' + $script:AzlSonarStableCookieSeconds })"
                     }
                     return
                 }
@@ -1002,6 +1002,12 @@ function Start-AzlSonarServer {
         Sonar stops. The launch output then shows the path and no token. Overrides tokenFile in the config. Needs the access token on.
     .PARAMETER Force
         With -TokenFile or tokenFile: replace an existing file that is not a Sonar token file (without it such a file is refused).
+    .PARAMETER StableAddress
+        Keep one access token per user in a private file and the browser's sign-in for a year, so the address is always
+        http://localhost:<port>/ (bookmark it). Also stableAddress: true in the config. Delete the file to change the token.
+    .PARAMETER Discover
+        No config file: find the Azure Local deployment in the signed-in Azure account (read-only) and follow it, including one
+        started by hand with Azure CLI or the portal. Not with -ConfigPath or -InfrastructureFile.
     .EXAMPLE
         Start-AzlSonarServer -ConfigPath ./config/clus01.json -Record ./recordings/clus01.jsonl
     .EXAMPLE
@@ -1068,7 +1074,14 @@ function Start-AzlSonarServer {
         [string]$TokenFile,
 
         # Replace an existing file at -TokenFile that is not a Sonar token file.
-        [switch]$Force
+        [switch]$Force,
+
+        # S-20: keep one access token per user (a private file) and the browser's sign-in for a year, so the address is always http://localhost:<port>/.
+        [switch]$StableAddress,
+
+        # S-21/S-22: no config file; find the Azure Local deployment in the signed-in Azure account (read-only) and follow it.
+        [Parameter(ParameterSetName = 'Live')]
+        [switch]$Discover
     )
 
     $ErrorActionPreference = 'Stop'
@@ -1091,10 +1104,21 @@ function Start-AzlSonarServer {
     }
     else {
         if ($ConfigPath -and $InfrastructureFile) { throw 'Give -ConfigPath or -InfrastructureFile, not both.' }
-        if (-not $ConfigPath -and -not $InfrastructureFile) { throw (Get-AzlSonarNoConfigMessage) }
+        if ($Discover -and ($ConfigPath -or $InfrastructureFile)) { throw '-Discover finds the deployment itself: do not give -ConfigPath or -InfrastructureFile.' }
+        if (-not $ConfigPath -and -not $InfrastructureFile -and -not $Discover) { throw (Get-AzlSonarNoConfigMessage) }
         $readArguments = @{}
         if ($PSBoundParameters.ContainsKey('PollSeconds')) { $readArguments.PollSeconds = $PollSeconds }
-        $config = if ($InfrastructureFile) { Read-AzlSonarConfig -InfrastructureFile $InfrastructureFile @readArguments } else { Read-AzlSonarConfig -Path $ConfigPath @readArguments }
+        if ($Discover) {
+            # Needs the Azure sign-in first: the deployment is found in Azure, read-only.
+            Assert-AzlSonarAzContext
+            $found = Find-AzlSonarDeployment
+            $selected = Select-AzlSonarDiscoveredDeployment -Deployment $found
+            Write-Information -MessageData ("Found the deployment of cluster '{0}' in resource group '{1}' ({2})." -f $selected.ClusterName, $selected.ResourceGroup, $selected.StateText) -InformationAction Continue
+            $config = Read-AzlSonarConfig -Json (New-AzlSonarDiscoveredConfigJson -Deployment $selected) @readArguments
+        }
+        else {
+            $config = if ($InfrastructureFile) { Read-AzlSonarConfig -InfrastructureFile $InfrastructureFile @readArguments } else { Read-AzlSonarConfig -Path $ConfigPath @readArguments }
+        }
         if ($PSBoundParameters.ContainsKey('Monitor')) { $config | Add-Member -NotePropertyName monitor -NotePropertyValue $Monitor -Force }
         # The token file (-TokenFile wins over tokenFile) is checked before Azure is touched.
         $tokenFileSetting = if ($PSBoundParameters.ContainsKey('TokenFile') -and $TokenFile) { $TokenFile } else { [string](Get-AzlSonarMember $config 'tokenFile' '') }
@@ -1229,8 +1253,11 @@ function Start-AzlSonarServer {
     }
     $server.MaxEventStreams = $maxStreams
     $accessToken = ''
+    $stable = [bool]$StableAddress
+    if ($PSCmdlet.ParameterSetName -eq 'Live' -and [bool](Get-AzlSonarMember $config 'stableAddress' $false)) { $stable = $true }
     if ($tokenOn) {
-        $accessToken = New-AzlSonarAccessToken
+        $accessToken = if ($stable) { Get-AzlSonarStableToken } else { New-AzlSonarAccessToken }
+        $server.StableAddress = $stable
         $server.Token = $accessToken
         # Masked like a password in everything Sonar stores, serves or records.
         $shared.Redact = @($shared.Redact) + $accessToken
@@ -1242,7 +1269,8 @@ function Start-AzlSonarServer {
     $url = "http://localhost:$Port/"
     $openUrl = if ($accessToken) { $url + '?t=' + $accessToken } else { $url }
     # With a token file the launch output carries the path and not the token; the browser still gets the token in its address.
-    $shownUrl = if ($tokenFilePath) { $url } else { $openUrl }
+    # With a stable address the printed address is always the plain one: the browser keeps its sign-in after the first visit.
+    $shownUrl = if ($tokenFilePath -or $stable) { $url } else { $openUrl }
     $tokenFileWritten = $false
     $listener = [System.Net.HttpListener]::new()
     $listener.Prefixes.Add($url)
@@ -1267,6 +1295,7 @@ function Start-AzlSonarServer {
 
         Write-Information -MessageData ($startMessage -f $shownUrl) -InformationAction Continue
         if ($tokenFileWritten) { Write-Information -MessageData ('Access token file: {0} (readable by the current user only; removed when Sonar stops).' -f $tokenFilePath) -InformationAction Continue }
+        if ($stable -and $accessToken) { Write-Information -MessageData "Stable address: bookmark $url. The browser opened now is signed in for a year; another browser or account needs the token in $(Get-AzlSonarStableTokenPath)." -InformationAction Continue }
         if (-not $accessToken) { Write-Warning 'The access token is off: any account on this machine can read this page. Use that on a single-user machine only.' }
         if (-not $NoBrowser) {
             try { Start-Process -FilePath $openUrl } catch { Write-Warning "Could not open the browser: $($_.Exception.Message). Open $shownUrl yourself$(if ($tokenFileWritten) { " (the token is in the token file)" })." }

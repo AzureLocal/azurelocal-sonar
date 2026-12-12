@@ -42,6 +42,15 @@
     -Force. Overrides tokenFile in the config. Needs the access token, so not with -NoAccessToken.
 .PARAMETER Force
     With -TokenFile (or tokenFile): replace an existing file that is not a Sonar token file.
+.PARAMETER StableAddress
+    Keep one access token per user in a private file (Windows: %LOCALAPPDATA%\AzlSonar\access.token, readable by the current
+    user only) and the browser's sign-in for a year, so the address is always http://localhost:<Port>/ and survives a restart.
+    Another account on the machine still has no token. Delete the file to change the token. Also stableAddress: true in the config.
+.PARAMETER Discover
+    No config file: find the Azure Local deployment in the signed-in Azure account (read-only) and follow it. Works for a
+    deployment started by hand with Azure CLI or the portal, and for one the toolkit scripts started. The cluster, resource
+    group and nodes come from Azure; the toolkit's event files are read from the toolkit's default events folder. Several
+    candidates: the one deploying right now wins, else Sonar lists them and stops. Not with -ConfigPath or -InfrastructureFile.
 .PARAMETER NoBrowser
     Do not open the browser.
 .PARAMETER Credential
@@ -75,6 +84,9 @@
     ./Start-AzlSonar.ps1 -InfrastructureFile ./infrastructure.yml -Monitor Verification
 .EXAMPLE
     ./Start-AzlSonar.ps1 -InfrastructureFile ./infrastructure.yml -NoBrowser -TokenFile ./sonar.token
+.EXAMPLE
+    Connect-AzAccount
+    ./Start-AzlSonar.ps1 -Discover -StableAddress
 .EXAMPLE
     ./Start-AzlSonar.ps1 -ConfigPath ./config/my-cluster.json
 .EXAMPLE
@@ -113,6 +125,11 @@ param(
     [string]$TokenFile,
 
     [switch]$Force,
+
+    [switch]$StableAddress,
+
+    [Parameter(ParameterSetName = 'Live')]
+    [switch]$Discover,
 
     [Parameter(ParameterSetName = 'Live')]
     [ValidateSet('Auto', 'Discovery', 'Provisioning', 'OsConfiguration', 'Verification', 'Validate', 'Deployment', 'Update', 'AddNode', 'Repair')]
@@ -156,6 +173,7 @@ $serverParameters = @{
 if ($NoAccessToken) { $serverParameters.NoAccessToken = $true }
 if ($PSBoundParameters.ContainsKey('TokenFile')) { $serverParameters.TokenFile = $TokenFile }
 if ($Force) { $serverParameters.Force = $true }
+if ($StableAddress) { $serverParameters.StableAddress = $true }
 if ($PSCmdlet.ParameterSetName -eq 'Replay') {
     $serverParameters.Replay = $Replay
     $serverParameters.Speed = $Speed
@@ -164,7 +182,11 @@ if ($PSCmdlet.ParameterSetName -eq 'Replay') {
 }
 else {
     if ($ConfigPath -and $InfrastructureFile) { throw 'Give -InfrastructureFile or -ConfigPath, not both.' }
-    if (-not $ConfigPath -and -not $InfrastructureFile) {
+    if ($Discover) {
+        if ($ConfigPath -or $InfrastructureFile) { throw '-Discover finds the deployment itself: do not give -ConfigPath or -InfrastructureFile.' }
+        $serverParameters.Discover = $true
+    }
+    elseif (-not $ConfigPath -and -not $InfrastructureFile) {
         # No arguments: use a config in the usual place, else explain the three ways and offer the guided setup.
         $found = & (Get-Module -Name AzlSonar) { Find-AzlSonarDefaultConfig }
         if ($found) { $ConfigPath = $found; Write-Information -MessageData "No -ConfigPath or -InfrastructureFile given: using $found." -InformationAction Continue }
