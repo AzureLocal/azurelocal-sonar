@@ -8,6 +8,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) and 
 
 ### Features
 
+* **verification:** the gate's planned checks (`Check` lines with status `Planned`, and `planned` on `RunStarted`) are listed from the first event, grouped by category; each row changes as its result arrives and the total is the planned count (*Running · 12 of 91*). A view opened mid-run shows the same list.
+* **ztp:** the last ZTP stage (Sbe: the toolkit side-loads the SBE package and installs the network drivers) is a step of every machine, with progress, not-applicable (opt-out) and failure states; ZTP complete waits for it.
+* **osconfig:** steps ZTP already did (computer name, Arc registration) show as not applicable, not pending, on the ZTP route; Sonar warns when the route the master file declares and the route the evidence resolved disagree even when the toolkit did not flag it.
+* **update:** the update track says when Azure was last asked (`checkedAt`, `summaryRead`) and, while Azure lists nothing, says so in the *Updates Azure offers* panel; discovery stays the toolkit's write.
+* **bundle:** the HTML report reads on a phone (at-a-glance numbers, tables that scroll sideways); made from a publishable recording it holds no identifiers.
+* **docs:** remote service design (roadmap), sign-in routes and prerequisites, unattended start, one ZTP event file location, planned-checks event, the Sbe stage.
+
+### Bug Fixes
+
+* **web:** during provisioning the log pane says *No node logs yet* (a neutral note) instead of a red *Live logs are unavailable* banner; it becomes an error only from Arc registration on.
+* **start:** the Provisioning monitor on the simplified route asks for no node log account, so it starts unattended.
+
 * **discovery:** a deployment is found from the nodes alone when Azure has no cluster resource yet: the Arc machines (GET only; with `-ResourceGroup`, those of the group, else the ones that report an Azure Local operating system, grouped by resource group) become the nodes. The address is the IP Azure reports, else the host name. New `-ResourceGroup` and `-SubscriptionId` on `Start-AzlSonar.ps1` (S-21).
 * **discovery:** the ZTP event file, the pre-cluster verification file and the toolkit's event files are found with no path given: `ztp-events.jsonl` and `precluster-verification-events.jsonl` in the ZTP data folder, the toolkit's folder and the current folder (newest wins). `-EventsPath` or `AZLSONAR_EVENTS_PATH` overrides the places (S-21).
 * **api:** `Invoke-AzlSonarApi` (exported by the module, and `scripts/Invoke-AzlSonarApi.ps1`) calls the read-only API the supported way: the access-token handshake with a session cookie container, `-Since`/`-All` paging of `/api/logs` that reports gaps (lines that left the ring buffer) and Sonar restarts (`server` changed), `-Follow` for `/api/events` as objects, `-OutFile` for `/api/export`, clear errors for 401, 403, 404, 405 and 429 (`Retry-After` honoured), timeouts, and no token in any output. Replaces the function pasted into `docs/api.md`.
