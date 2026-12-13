@@ -123,6 +123,17 @@ function ConvertFrom-AzlSonarVerificationLine {
     if ($blockingRaw -is [bool]) { $blocking = $blockingRaw }
     elseif ("$blockingRaw" -match '^(?i:false|0|no)$') { $blocking = $false }
 
+    # AcceptSkipped (the gate's -AcceptSkipped): a Skipped check the operator accepted does not block. The gate writes blocking false
+    # for it and says so in the message; a newer gate may also write accepted true, and RunCompleted may list acceptedSkipped ids.
+    $accepted = $false
+    $acceptedRaw = & $get 'accepted' $false
+    if ($acceptedRaw -is [bool]) { $accepted = $acceptedRaw }
+    elseif ("$acceptedRaw" -match '^(?i:true|1|yes)$') { $accepted = $true }
+    if (-not $accepted -and ([string](& $get 'status' '')).Trim() -ieq 'Skipped' -and ([string](& $get 'message' '')) -match 'ACCEPTED by the operator with -AcceptSkipped') { $accepted = $true }
+    $acceptedIds = [System.Collections.Generic.List[string]]::new()
+    $acceptedIdsRaw = & $get 'acceptedSkipped' $null
+    if ($null -ne $acceptedIdsRaw) { foreach ($id in @($acceptedIdsRaw)) { if (([string]$id).Trim()) { $acceptedIds.Add(([string]$id).Trim()) } } }
+
     $counts = [ordered]@{}
     $countsRaw = & $get 'counts' $null
     if ($countsRaw -is [System.Collections.IDictionary]) {
@@ -161,6 +172,8 @@ function ConvertFrom-AzlSonarVerificationLine {
         remedy     = [string](& $get 'remedy' '')
         source     = [string](& $get 'source' '')
         blocking   = $blocking
+        accepted   = $accepted
+        acceptedIds = $acceptedIds.ToArray()
         verdict    = $verdict
         planned    = $plannedCount
         counts     = $counts
@@ -354,7 +367,7 @@ function Add-AzlSonarVerificationEvent {
             if ($null -eq $held -and $checks.Count -ge $script:AzlSonarVerifyMaxChecks) { $Store[$key] = $new; return }
             $checks[$checkKey] = @{
                 CheckId = $e.checkId; Category = $e.category; Title = $e.title; Status = $e.status; Node = $e.node; Message = $e.message
-                Remedy = $e.remedy; Source = $e.source; Blocking = [bool]$e.blocking; Seq = $e.seq; At = $e.timestamp
+                Remedy = $e.remedy; Source = $e.source; Blocking = [bool]$e.blocking; Accepted = [bool]$e.accepted; Seq = $e.seq; At = $e.timestamp
                 WasPlanned = [bool]($e.status -eq 'Planned' -or ($null -ne $held -and $held['WasPlanned']))
             }
             # A result line that leaves out what the planned line said (title, category) keeps the planned text.
@@ -368,6 +381,7 @@ function Add-AzlSonarVerificationEvent {
             $new['Completed'] = $e.timestamp
             $new['Verdict'] = [string]$e.verdict
             $new['Counts'] = $e.counts
+            $new['AcceptedSkipped'] = @($e.acceptedIds)
             $new['FileHash'] = $e.fileHash
             $new['ExpiresUtc'] = $e.expiresUtc
             $new['Expires'] = $e.expires
@@ -430,6 +444,9 @@ function Invoke-AzlSonarVerificationEventLoop {
     $emitted = 0
     while (-not $Shared.Stop) {
         try {
+            # The infrastructure file was edited and the path re-resolved (Update-AzlSonarFeedPath): follow the new file.
+            $current = [string](Get-AzlSonarMember $Config 'verificationEventsPath' '')
+            if ($current -and $current -ne $configured) { $configured = $current; $stamp = $null; $head = $null; $emitted = 0 }
             $path = Resolve-AzlSonarVerificationEventFile -Path $configured
             $file = Read-AzlSonarVerificationEventFile -Path $path
             if ("$($file.Found)|$($file.Stamp)" -ne $stamp) {
@@ -444,9 +461,6 @@ function Invoke-AzlSonarVerificationEventLoop {
                 $head = $first
                 $fresh = @($lines | Select-Object -Skip $emitted)
                 $emitted = $lines.Count
-            # The infrastructure file was edited and the path re-resolved (Update-AzlSonarFeedPath): follow the new file.
-            $current = [string](Get-AzlSonarMember $Config 'verificationEventsPath' '')
-            if ($current -and $current -ne $configured) { $configured = $current; $stamp = $null; $head = $null; $emitted = 0 }
                 $logLines = foreach ($raw in $fresh) { ConvertFrom-AzlSonarVerificationEvent -Line $raw }
                 if (@($logLines).Count -gt 0) { Add-AzlSonarLogLine -Shared $Shared -Line @($logLines) }
                 if ($Shared.Contains('VerificationInfo')) { Update-AzlSonarVerificationInfo -Info $Shared['VerificationInfo'] -Line $fresh }
@@ -516,11 +530,14 @@ function Get-AzlSonarVerificationCheck {
     #>
     [CmdletBinding()]
     [OutputType([System.Collections.Specialized.OrderedDictionary])]
-    param([Parameter(Mandatory)][hashtable]$Check, [bool]$RunComplete)
+    param([Parameter(Mandatory)][hashtable]$Check, [bool]$RunComplete, [string[]]$AcceptedId = @())
 
     $status = [string]$Check.Status
+    # A Skipped check the operator accepted with the gate's -AcceptSkipped does not block (the gate's own report says so).
+    # Any other Skipped check blocks, even when the gate wrote blocking false (the gate could not check it).
+    $accepted = [bool]($status -eq 'Skipped' -and (([bool]$Check.ContainsKey('Accepted') -and [bool]$Check.Accepted) -or ($AcceptedId -contains [string]$Check.CheckId)))
     $blocks = switch ($status) {
-        'Skipped' { $true }
+        'Skipped' { [bool](-not $accepted) }
         'Failed' { [bool]$Check.Blocking }
         'Running' { [bool]($RunComplete -and $Check.Blocking) }
         'Planned' { [bool]($RunComplete -and $Check.Blocking) }
@@ -545,6 +562,7 @@ function Get-AzlSonarVerificationCheck {
         source    = $source
         sourceUrl = $sourceUrl
         blocking  = [bool]$Check.Blocking
+        accepted  = [bool]$accepted
         blocks    = [bool]$blocks
         seq       = $Check.Seq
         at        = [string]$Check.At
@@ -594,7 +612,7 @@ function Get-AzlSonarVerificationState {
     $checks = [System.Collections.Generic.List[object]]::new()
     if ($hasData) {
         foreach ($k in @($run['Order'])) {
-            if ($run['Checks'].ContainsKey($k)) { $checks.Add((Get-AzlSonarVerificationCheck -Check $run['Checks'][$k] -RunComplete $complete)) }
+            if ($run['Checks'].ContainsKey($k)) { $checks.Add((Get-AzlSonarVerificationCheck -Check $run['Checks'][$k] -RunComplete $complete -AcceptedId @($run['AcceptedSkipped']))) }
         }
     }
 
@@ -608,6 +626,7 @@ function Get-AzlSonarVerificationState {
     $doneCount = @($checks | Where-Object { $_.status -notin 'Planned', 'Running' }).Count
     $blockers = @($checks | Where-Object { $_.blocks })
     $skippedBlocking = @($blockers | Where-Object { $_.status -eq 'Skipped' }).Count
+    $acceptedSkipped = @($checks | Where-Object { $_.status -eq 'Skipped' -and $_.accepted }).Count
 
     # What the gate counted, when it said: shown beside what Sonar counted, and a difference is a warning.
     $reported = [ordered]@{}
@@ -721,6 +740,7 @@ function Get-AzlSonarVerificationState {
         countsMismatch  = [bool]$mismatch
         blockers        = $blockers.Count
         skippedBlocking = $skippedBlocking
+        acceptedSkipped = $acceptedSkipped
         categories      = @($categories)
         attention       = $attention
         warnings        = $warnings.ToArray()

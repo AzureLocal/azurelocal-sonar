@@ -163,6 +163,41 @@ Describe 'failed: blocking checks, failed first' {
     }
 }
 
+Describe 'AcceptSkipped recorded by the gate is honoured (issue 190)' {
+    It 'a Pass whose skipped checks were all accepted shows Pass, with the accepted count and no blockers' {
+        $s = Get-VfState 'accepted-skipped'
+        $s.verdict | Should -Be 'Pass'
+        $s.status | Should -Be 'pass'
+        $s.state | Should -Be 'pass'
+        $s.blockers | Should -Be 0
+        $s.skippedBlocking | Should -Be 0
+        $s.acceptedSkipped | Should -Be 2
+        $s.counts['Skipped'] | Should -Be 2
+        @($s.warnings).Count | Should -Be 0
+        (Find-VfCheck $s 'identity.ad-prepared').accepted | Should -BeTrue
+        (Find-VfCheck $s 'identity.ad-prepared').blocks | Should -BeFalse
+    }
+    It 'a check accepted by the message marker, or listed in the RunCompleted acceptedSkipped list, does not block' {
+        $s = Get-VfState 'accepted-partly'
+        (Find-VfCheck $s 'network.jumbo' 'iic-azl-n01').accepted | Should -BeFalse
+        (Find-VfCheck $s 'network.jumbo' 'iic-azl-n01').blocks | Should -BeTrue
+        (Find-VfCheck $s 'identity.ad-prepared').blocks | Should -BeFalse
+    }
+    It 'a Pass with one accepted and one not accepted skipped check is still Fail' {
+        $s = Get-VfState 'accepted-partly'
+        $s.status | Should -Be 'fail'
+        $s.skippedBlocking | Should -Be 1
+        $s.acceptedSkipped | Should -Be 1
+    }
+    It 'the per-check accepted field written by the gate is read' {
+        $e = InModuleScope AzlSonar { ConvertFrom-AzlSonarVerificationLine -Line '{"runId":"r","type":"Check","checkId":"a","status":"Skipped","accepted":true,"blocking":false}' }
+        $e.accepted | Should -BeTrue
+    }
+    It 'an unaccepted skipped check still blocks even when the gate wrote blocking false' {
+        (Find-VfCheck (Get-VfState 'skipped') 'network.jumbo' 'iic-azl-n01').blocks | Should -BeTrue
+    }
+}
+
 Describe 'skipped blocks the gate' {
     It 'a skipped check blocks even when the gate did not mark it blocking, and is counted apart' {
         $s = Get-VfState 'skipped'

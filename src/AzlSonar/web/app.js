@@ -1722,7 +1722,7 @@
     VF_STATUS_ORDER.forEach(function (name) {
       var n = vfCount(vf, name);
       if (!n) return;
-      out.push({ k: VF_STATUS_TEXT[name], v: String(n) + (name === 'Skipped' ? ' (each one blocks the gate)' : ''), warn: name === 'Failed' || name === 'Skipped' });
+      out.push({ k: VF_STATUS_TEXT[name], v: String(n) + (name === 'Skipped' ? (Number(vf.acceptedSkipped) > 0 ? ' (' + Number(vf.acceptedSkipped) + ' accepted with -AcceptSkipped' + (skipped ? ', ' + skipped + ' block the gate' : '') + ')' : ' (each one blocks the gate)') : ''), warn: name === 'Failed' || (name === 'Skipped' && (skipped > 0 || !(Number(vf.acceptedSkipped) > 0))) });
     });
     if (skipped) out.push({ k: 'Blocking', v: vfPlural(Number(vf.blockers) || 0, 'check') + ', ' + skipped + ' of them skipped', warn: true });
     if (isObj(vf.reportedCounts) && vf.countsMismatch === true) out.push({ k: 'Gate counts', v: 'differ from the checks Sonar read', warn: true });
@@ -1780,7 +1780,7 @@
         children: checks.map(function (c) {
           return {
             id: 'check:' + str(c.id) + '|' + str(c.node), name: str(c.title) || str(c.id), description: '', status: vfTreeStatus(str(c.status)), start: null, end: null, errors: [], children: [],
-            vf: { kind: 'check', id: str(c.id), status: str(c.status), node: str(c.node), message: str(c.message), remedy: str(c.remedy), source: str(c.source), sourceUrl: str(c.sourceUrl), blocking: c.blocking === true, blocks: c.blocks === true }
+            vf: { kind: 'check', id: str(c.id), status: str(c.status), node: str(c.node), message: str(c.message), remedy: str(c.remedy), source: str(c.source), sourceUrl: str(c.sourceUrl), blocking: c.blocking === true, blocks: c.blocks === true, accepted: c.accepted === true }
           };
         })
       };
@@ -3946,8 +3946,10 @@
     var v = n.vf;
     if (v.kind !== 'check') return document.createDocumentFragment();
     var meta = el('div', { class: 'prov-meta vf-meta' }), kind = VF_STATUS_KIND[v.status] || 'idle';
-    var skipped = v.status === 'Skipped';
-    meta.appendChild(chipEl(kind, skipped ? 'Skipped: blocks the gate' : (VF_STATUS_TEXT[v.status] || v.status || 'Unknown'),
+    var skippedAny = v.status === 'Skipped', accepted = skippedAny && v.blocks !== true && v.accepted === true;
+    var skipped = skippedAny && !accepted;
+    if (accepted) meta.appendChild(chipEl('warn', 'Skipped: accepted', 'The gate could not check this and the operator accepted that with -AcceptSkipped: it does not block the gate.'));
+    else meta.appendChild(chipEl(kind, skipped ? 'Skipped: blocks the gate' : (VF_STATUS_TEXT[v.status] || v.status || 'Unknown'),
       skipped ? 'The gate could not check this, so it cannot pass: a skipped check blocks the cluster deployment until it is checked.' : 'The result of this check.'));
     if (v.blocks && !skipped) meta.appendChild(chipEl('err', 'Blocks the gate', 'The cluster deployment does not start until this check passes.'));
     if (v.node) meta.appendChild(el('span', { class: 'arm-node', title: 'The machine this check ran on', text: v.node }));
