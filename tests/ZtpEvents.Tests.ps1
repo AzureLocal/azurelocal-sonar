@@ -292,6 +292,37 @@ Describe 'ZTP Device and Network stage events (Add-AzlSonarZtpStageEvent, Conver
         $r.Name | Should -Be 'BIOS restored'
     }
 
+    It 'the last stage (Sbe) is recorded from the run-wide events, a new StageStarted begins a new attempt, and an opt-out is not applicable' {
+        $r = InModuleScope AzlSonar {
+            $store = [hashtable]::Synchronized(@{})
+            $feed = {
+                param($state, $evidence, $at)
+                $line = [ordered]@{ timestamp = $at; node = '*'; state = $state; evidence = $evidence; nextAction = ''; level = $(if ($state -eq 'StageFailed') { 'Error' } else { 'Info' }); stage = 'Sbe' } | ConvertTo-Json -Compress
+                Add-AzlSonarZtpStageEvent -Store $store -Line $line
+            }
+            & $feed 'StageStarted' 'stage Sbe' '2026-12-12T10:00:00Z'
+            $running = ConvertTo-AzlSonarZtpStageStep -Stage Sbe -Events @($store['*']['SbeEvents']) -Now ([datetime]'2026-12-12T10:05:00Z')
+            & $feed 'StageCompleted' 'stage Sbe: SBE side-loaded and network drivers installed through the toolkit, route winrm_copy' '2026-12-12T10:20:00Z'
+            $done = ConvertTo-AzlSonarZtpStageStep -Stage Sbe -Events @($store['*']['SbeEvents']) -Now ([datetime]'2026-12-12T10:30:00Z')
+            & $feed 'StageStarted' 'stage Sbe' '2026-12-12T11:00:00Z'
+            & $feed 'StageFailed' 'stage Sbe failed: the toolkit stopped' '2026-12-12T11:10:00Z'
+            $failed = ConvertTo-AzlSonarZtpStageStep -Stage Sbe -Events @($store['*']['SbeEvents']) -Now ([datetime]'2026-12-12T11:30:00Z')
+            & $feed 'StageStarted' 'stage Sbe' '2026-12-12T12:00:00Z'
+            & $feed 'StageCompleted' 'stage Sbe: skipped: hardware.sbe.delivery is none' '2026-12-12T12:01:00Z'
+            $skipped = ConvertTo-AzlSonarZtpStageStep -Stage Sbe -Events @($store['*']['SbeEvents']) -Now ([datetime]'2026-12-12T12:30:00Z')
+            $none = ConvertTo-AzlSonarZtpStageStep -Stage Sbe -Events @() -Now ([datetime]'2026-12-12T12:30:00Z')
+            [pscustomobject]@{ Running = $running.status; Done = $done.status; Failed = $failed.status; FailedMessage = $failed.message; Attempts = @($store['*']['SbeEvents']).Count; Skipped = $skipped.status; None = $none.status; Name = $done.node['name']; Id = $done.node['id'] }
+        }
+        $r.Running | Should -Be 'running'
+        $r.Done | Should -Be 'success'
+        $r.Failed | Should -Be 'error'
+        $r.FailedMessage | Should -Match 'the toolkit stopped'
+        $r.Attempts | Should -Be 2 -Because 'the last attempt only: StageStarted begins a new one'
+        $r.Skipped | Should -Be 'skipped'
+        $r.None | Should -Be 'notstarted'
+        $r.Name | Should -Be 'SBE and network drivers'
+    }
+
     It 'Restore is over for the run on its StageCompleted or any Handoff event, and open again on its StageStarted' {
         $out = InModuleScope AzlSonar {
             $store = [hashtable]::Synchronized(@{})

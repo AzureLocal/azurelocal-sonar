@@ -374,6 +374,27 @@ Describe 'Get-AzlSonarDeploymentState (mocked ARM)' {
         $state.provisioning.nodes[1].status | Should -Be 'error'
         @($state.provisioning.nodes[1].errors) -join ' ' | Should -Match 'BIOS restored: Arc did not reconnect'
         $state.provisioning.ztpComplete | Should -BeFalse
+
+        # The last stage (Sbe: the toolkit side-loads the SBE and installs the network drivers) is a step of every machine once
+        # the run writes its events. Both machines are otherwise done; ZTP is complete only when that stage has finished.
+        foreach ($n in $names) { $store[$n] = @{ Device = (& $deviceDone); Network = [System.Collections.ArrayList]@((& $ev 'ManagementAddressSet' 'NIC1')); Restore = [System.Collections.ArrayList]@((& $ev 'BiosRestored' 'Arc Connected')) } }
+        $sbeRec = { param($s, $e) [ordered]@{ state = $s; timestamp = '2026-10-10T18:00:00Z'; evidence = $e; level = 'Info'; epoch = 0 } }
+        $store['*'] = @{ Restore = $true; SbeEvents = @((& $sbeRec 'StageStarted' 'stage Sbe')) }
+        $state = Get-AzlSonarDeploymentState -Config $cfg -Now $script:Now -ZtpStages $store
+        $state.provisioning.nodes[0].ztp.sbe.status | Should -Be 'running'
+        $state.provisioning.nodes[0].status | Should -Be 'running'
+        $state.provisioning.ztpComplete | Should -BeFalse
+        @($state.provisioning.nodes[0].tree | ForEach-Object { $_.name }) | Should -Contain 'SBE and network drivers'
+        $store['*'] = @{ Restore = $true; SbeEvents = @((& $sbeRec 'StageStarted' 'stage Sbe'), (& $sbeRec 'StageCompleted' 'stage Sbe: SBE side-loaded and network drivers installed through the toolkit, route winrm_copy')) }
+        $state = Get-AzlSonarDeploymentState -Config $cfg -Now $script:Now -ZtpStages $store
+        $state.provisioning.nodes[1].ztp.sbe.status | Should -Be 'success'
+        $state.provisioning.nodes[1].ztp.complete | Should -BeTrue
+        $state.provisioning.ztpComplete | Should -BeTrue
+        $store['*'] = @{ Restore = $true; SbeEvents = @((& $sbeRec 'StageStarted' 'stage Sbe'), (& $sbeRec 'StageFailed' 'stage Sbe failed: the toolkit stopped')) }
+        $state = Get-AzlSonarDeploymentState -Config $cfg -Now $script:Now -ZtpStages $store
+        $state.provisioning.nodes[0].status | Should -Be 'error'
+        @($state.provisioning.nodes[0].errors) -join ' ' | Should -Match 'SBE and network drivers: stage Sbe failed'
+        $state.provisioning.ztpComplete | Should -BeFalse
     }
 
     It 'provisioning with a ZTP event file: the Device step shows before the edge machine exists' {

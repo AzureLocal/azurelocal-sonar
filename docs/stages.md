@@ -105,6 +105,14 @@ The screens below use the page's own demo data (`?demo=1&route=simplified`); see
 
 **What to do:** nothing in Sonar. ZTP's job is over. Start OS configuration (OEM drivers, `C:\SBE`, DHCP off, DNS and time, the deployment admin), then Validate. Sonar stays at **ZTP complete** until the OS configuration run starts and writes its events (the **OS configuration** mode takes over), then Validate.
 
+## Sbe (the last stage: SBE side-load and network drivers)
+
+**ZTP does:** after Handoff, the last stage side-loads the OEM Solution Builder Extension package into `C:\SBE` on each node and installs the network drivers, by calling the toolkit (`Invoke-AzureLocalOsConfiguration.ps1`, steps `Sbe` and `Drivers`). The route (a copy over WinRM, the node pulls it, or an explicit opt-out) is the toolkit's own answer to `hardware.sbe.delivery`. ZTP writes run-wide events for it (`StageStarted`, then `StageCompleted` or `StageFailed`, stage `Sbe`).
+
+**In Sonar:** a step **SBE and network drivers** at the end of every machine's steps once the run writes its first `Sbe` event (an older run has no such stage and shows no step). It runs while the stage runs, turns green on `StageCompleted`, is *not applicable* when the stage ended with the opt-out (`skipped: ...`), and turns the machine red with ZTP's text on `StageFailed`. **ZTP complete** waits for it: until the stage has finished the cards read *running*, not *ZTP complete*. The toolkit's own OS configuration steps for the SBE package and the drivers (the copy progress, the restart after the driver install) keep being followed in the [OS configuration](#os-configuration) mode; this step is ZTP's view of the same work.
+
+**Done:** the step is green (or *not applicable* with the reason). **Failed:** `StageFailed` with the toolkit's error; fix it and run the stage again (`-Stage Sbe`).
+
 ## Discovery
 
 The first stage of the flow, **before ZTP**: the toolkit's `Invoke-HardwareDiscovery.ps1` reads every node's Dell iDRAC (Redfish, read only) and writes, in its `-OutputPath` folder, one `<ServiceTag>.json` per node and `discovery-summary.json` (written after the last node). Sonar follows that folder (`discoveryPath`; with the master file it is `hardware.discovery.output_directory` when the file sets it, relative to the folder of the master file, else the `discovery` folder inside `provisioning.simplified.evidence_path`). It reads the files, never an iDRAC, and parses a file again only when it changes. Both file versions of the toolkit are read: schemaVersion 1.0 (`NetworkPorts`, `Boss`) and 2.0 (`network.adapters[].ports[]`, `storage.bootDevice`, `bmc.mac`).

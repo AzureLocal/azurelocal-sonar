@@ -539,7 +539,9 @@ function ConvertTo-AzlSonarSimplifiedNode {
         [AllowNull()][AllowEmptyCollection()][object[]]$NetworkEvents = @(),
         [AllowNull()][AllowEmptyCollection()][object[]]$RestoreEvents = @(),
         # The Restore stage is over for the run (StageCompleted or Handoff): a node without Restore events needs none.
-        [switch]$RestoreOver
+        [switch]$RestoreOver,
+        # The run-wide events of the last stage (Sbe: the toolkit side-loads the SBE and installs the network drivers), or none.
+        [AllowNull()][AllowEmptyCollection()][object[]]$SbeEvents = @()
     )
 
     $entry = [ordered]@{
@@ -571,6 +573,7 @@ function ConvertTo-AzlSonarSimplifiedNode {
     $device = $null
     $network = $null
     $restore = $null
+    $sbe = $null
     if ($ZtpTracked) {
         $device = ConvertTo-AzlSonarZtpStageStep -Stage Device -Events $DeviceEvents -Now $Now
         $network = ConvertTo-AzlSonarZtpStageStep -Stage Network -Events $NetworkEvents -Now $Now
@@ -580,6 +583,11 @@ function ConvertTo-AzlSonarSimplifiedNode {
             device   = [ordered]@{ status = $device.status; state = $device.state; message = $device.message }
             network  = [ordered]@{ status = $network.status; state = $network.state; message = $network.message }
             restore  = [ordered]@{ status = $restore.status; state = $restore.state; message = $restore.message }
+        }
+        # An older ZTP run has no last stage: the step appears only once the run has written its Sbe events.
+        if (@($SbeEvents | Where-Object { $null -ne $_ }).Count -gt 0) {
+            $sbe = ConvertTo-AzlSonarZtpStageStep -Stage Sbe -Events $SbeEvents -Now $Now
+            $entry.ztp.sbe = [ordered]@{ status = $sbe.status; state = $sbe.state; message = $sbe.message }
         }
     }
     if ($null -eq $Edge) {
@@ -672,7 +680,11 @@ function ConvertTo-AzlSonarSimplifiedNode {
         if ($network.status -eq 'error') { $failures.Add("Management address on the management NIC: $($network.message)"); $status = 'error' }
         $tree.Add($restore.node)
         if ($restore.status -eq 'error') { $failures.Add("BIOS restored: $($restore.message)"); $status = 'error' }
-        if ($status -eq 'success' -and ($network.status -ne 'success' -or $restore.status -notin 'success', 'skipped')) { $status = 'running' }
+        if ($null -ne $sbe) {
+            $tree.Add($sbe.node)
+            if ($sbe.status -eq 'error') { $failures.Add("SBE and network drivers: $($sbe.message)"); $status = 'error' }
+        }
+        if ($status -eq 'success' -and ($network.status -ne 'success' -or $restore.status -notin 'success', 'skipped' -or ($null -ne $sbe -and $sbe.status -notin 'success', 'skipped'))) { $status = 'running' }
     }
 
     $starts = @($tree | ForEach-Object { ConvertTo-AzlSonarUtcDate $_['start'] } | Where-Object { $null -ne $_ } | Sort-Object)
@@ -700,7 +712,7 @@ function ConvertTo-AzlSonarSimplifiedNode {
     $entry.end = if ($status -in 'success', 'error' -and $ends.Count) { Format-AzlSonarDate $ends[-1] } else { $null }
     $entry.errors = $failures.ToArray()
     if ($null -ne $network) {
-        $entry.ztp.complete = $provisioned -and $status -eq 'success' -and $network.status -eq 'success' -and $restore.status -in 'success', 'skipped'
+        $entry.ztp.complete = $provisioned -and $status -eq 'success' -and $network.status -eq 'success' -and $restore.status -in 'success', 'skipped' -and ($null -eq $sbe -or $sbe.status -in 'success', 'skipped')
         if (-not $entry.ztp.complete -and $null -ne $entry.percent -and $entry.percent -ge 100) { $entry.percent = 95 }
     }
     $entry.previousErrors = $previousErrors.ToArray()
@@ -1349,7 +1361,8 @@ function Get-AzlSonarDeploymentState {
             $deviceEvents = if ($null -ne $stages -and $stages.Contains('Device')) { @($stages['Device']) } else { @() }
             $networkEvents = if ($null -ne $stages -and $stages.Contains('Network')) { @($stages['Network']) } else { @() }
             $restoreEvents = if ($null -ne $stages -and $stages.Contains('Restore')) { @($stages['Restore']) } else { @() }
-            ConvertTo-AzlSonarSimplifiedNode -Node $node -Edge $edge -Arc $arc -Now $Now -ZtpTracked:$ztpTracked -DeviceEvents $deviceEvents -NetworkEvents $networkEvents -RestoreEvents $restoreEvents -RestoreOver:$restoreOver
+            $sbeEvents = if ($null -ne $runFacts -and $runFacts.Contains('SbeEvents')) { @($runFacts['SbeEvents']) } else { @() }
+            ConvertTo-AzlSonarSimplifiedNode -Node $node -Edge $edge -Arc $arc -Now $Now -ZtpTracked:$ztpTracked -DeviceEvents $deviceEvents -NetworkEvents $networkEvents -RestoreEvents $restoreEvents -RestoreOver:$restoreOver -SbeEvents $sbeEvents
         }
         else {
             $probe = if ($null -ne $NodeProbe -and $NodeProbe.Contains($node.name)) { $NodeProbe[$node.name] } else { $null }

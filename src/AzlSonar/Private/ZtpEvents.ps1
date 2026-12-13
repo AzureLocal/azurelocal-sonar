@@ -148,6 +148,10 @@ function Invoke-AzlSonarZtpEventLoop {
 # values where the install needed temporary ones (Redfish PATCH, restart, Arc connected again). ZTP ends there (Handoff
 # writes files only): the OEM drivers, C:\SBE, DHCP off, DNS, time and the deployment admin are OS configuration, the
 # step after ZTP.
+# Sbe is the last stage of a run (after Handoff): azurelocal-ztp calls the toolkit to side-load the OEM SBE package and install the
+# network drivers on every node. It writes run-wide events only (node '*': StageStarted, then StageCompleted or StageFailed; a
+# completed stage whose evidence starts with 'skipped' ran the explicit opt-out), so the step is the same for every machine.
+# The toolkit's own OS configuration steps for the SBE and the drivers keep being followed in the OS configuration view.
 # Success and Failed states end an attempt; any other state means the stage is still running.
 $script:AzlSonarZtpStage = [ordered]@{
     Device  = @{
@@ -202,6 +206,22 @@ $script:AzlSonarZtpStage = [ordered]@{
             BiosRestored       = 'BIOS restored and Arc connected again'
             BiosRestoreFailed  = 'BIOS restore failed'
         }
+    }
+}
+
+$script:AzlSonarZtpStage['Sbe'] = @{
+    Name        = 'SBE and network drivers'
+    Description = 'azurelocal-ztp Sbe: the last stage. The toolkit side-loads the OEM Solution Builder Extension package into C:\SBE on each node and installs the network drivers (the route is the toolkit''s own answer to hardware.sbe.delivery)'
+    Id          = 'ztp.sbe'
+    Success     = @('StageCompleted')
+    Failed      = @('StageFailed')
+    Waiting     = 'Waiting for the SBE and network driver stage'
+    NotApplicable = 'Not applicable: the run opted out of the SBE side-load'
+    SkippedWhen = '^\s*(stage\s+\w+:\s*)?skipped'
+    Labels      = @{
+        StageStarted   = 'Side-loading the SBE package and installing the network drivers'
+        StageCompleted = 'SBE side-loaded and network drivers installed'
+        StageFailed    = 'SBE side-load or network driver install failed'
     }
 }
 
@@ -276,6 +296,19 @@ function Add-AzlSonarZtpStageEvent {
             }
         }
         elseif ($state -eq 'StageCompleted' -and $stage -eq 'Restore') { & $closeRestore }
+        if ($stage -eq 'Sbe' -and $state -in 'StageStarted', 'StageCompleted', 'StageFailed') {
+            # The run-wide events of the last stage are the step of every machine: a StageStarted begins a new attempt.
+            $rawStamp = Get-AzlSonarMember $entry 'timestamp' ''
+            $stampText = if ($rawStamp -is [datetime]) { $rawStamp.ToUniversalTime().ToString('o', [System.Globalization.CultureInfo]::InvariantCulture) } else { [string]$rawStamp }
+            $sbeRecord = [ordered]@{ state = $state; timestamp = $stampText; evidence = [string](Get-AzlSonarMember $entry 'evidence' ''); level = [string](Get-AzlSonarMember $entry 'level' 'Info'); epoch = 0 }
+            $run = @{}
+            if ($Store.Contains($runKey) -and $null -ne $Store[$runKey]) { foreach ($k in $Store[$runKey].Keys) { $run[$k] = $Store[$runKey][$k] } }
+            $kept = [System.Collections.Generic.List[object]]::new()
+            if ($run.ContainsKey('SbeEvents') -and $state -ne 'StageStarted') { foreach ($h in @($run['SbeEvents'])) { $kept.Add($h) } }
+            $kept.Add($sbeRecord)
+            $run['SbeEvents'] = $kept.ToArray()
+            $Store[$runKey] = $run
+        }
         return
     }
     # PowerShell 7 turns an ISO-8601 JSON string into a [datetime]; keep it as a UTC round-trip string so nothing depends on
@@ -321,7 +354,7 @@ function ConvertTo-AzlSonarZtpStageStep {
     [OutputType([System.Collections.Specialized.OrderedDictionary])]
     param(
         [Parameter(Mandatory)]
-        [ValidateSet('Device', 'Network', 'Restore')]
+        [ValidateSet('Device', 'Network', 'Restore', 'Sbe')]
         [string]$Stage,
 
         [AllowNull()]
@@ -339,6 +372,8 @@ function ConvertTo-AzlSonarZtpStageStep {
     $last = if ($list.Count) { $list[-1] } else { $null }
     $lastState = if ($null -ne $last) { [string]$last['state'] } else { '' }
     $status = if ($null -eq $last -and $NotApplicable) { 'Skipped' } elseif ($null -eq $last) { 'NotStarted' } elseif ($lastState -in $spec.Success) { 'Success' } elseif ($lastState -in $spec.Failed) { 'Failed' } else { 'InProgress' }
+    # A stage that ended with its explicit opt-out (evidence 'skipped: ...') is not applicable, not a success.
+    if ($status -eq 'Success' -and $spec.ContainsKey('SkippedWhen') -and [string]$last['evidence'] -match $spec.SkippedWhen) { $status = 'Skipped' }
     $steps = for ($i = 0; $i -lt $list.Count; $i++) {
         $e = $list[$i]
         $state = [string]$e['state']
@@ -358,10 +393,10 @@ function ConvertTo-AzlSonarZtpStageStep {
     }
     $raw = [pscustomobject]@{
         name          = $spec.Name
-        description   = $(if ($status -eq 'Skipped') { $spec.NotApplicable } else { $spec.Description })
+        description   = $(if ($status -eq 'Skipped' -and $null -eq $last) { $spec.NotApplicable } else { $spec.Description })
         fullStepIndex = $spec.Id
         startTimeUtc  = $(if ($list.Count) { $list[0]['timestamp'] } else { $null })
-        endTimeUtc    = $(if ($status -in 'Success', 'Failed') { $last['timestamp'] } else { $null })
+        endTimeUtc    = $(if ($null -ne $last -and $status -in 'Success', 'Failed', 'Skipped') { $last['timestamp'] } else { $null })
         status        = $status
         exception     = @($(if ($status -eq 'Failed') { [string]$last['evidence'] }) | Where-Object { $_ })
         steps         = @($steps)

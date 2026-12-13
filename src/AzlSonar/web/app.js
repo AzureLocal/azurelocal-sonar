@@ -2150,6 +2150,8 @@
       var ostep = isObj(list[1].osc) ? str(list[1].osc.step) : '';
       return { side: 'node', node: str(top.name), stage: ostep ? 'osc.' + ostep.toLowerCase() : '', window: false };
     }
+      // The last stage writes run-wide events (no machine): the click keeps the machine's lines.
+      if (/^ztp\.sbe(?:\.|$)/.test(group)) return { side: 'node', node: machine, stage: '', window: false };
     // The checks of the pre-cluster verification gate: reported by the gate, not by a node (no log window) and not read from Azure.
     if (section === 'verification') return { side: 'verify', node: '', stage: '', window: false };
     // The steps of the toolkit's post-deployment run: reported by the orchestrator, not by a node (no log window) and not read from Azure.
@@ -2169,7 +2171,8 @@
   var ZTP_STEP_DESC = {
     'ztp.device': 'Finds the machine by its management MAC and sets the static address on that port, before the claim.',
     'ztp.network': 'Checks the management port after the install. A static address the install reset is left for OS configuration.',
-    'ztp.restore': 'Puts the BIOS settings changed for the install (for example the FC card) back, restarts, waits for Arc.'
+    'ztp.restore': 'Puts the BIOS settings changed for the install (for example the FC card) back, restarts, waits for Arc.',
+    'ztp.sbe': 'The last stage: the toolkit side-loads the OEM SBE package and installs the network drivers on every node.'
   };
   var STEP_DESC = {
     provisionmachine: 'Azure accepts the ownership voucher, creates the edge machine and its role assignments, and the machine registers.',
