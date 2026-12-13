@@ -284,6 +284,19 @@ Connect-AzAccount -ServicePrincipal -Tenant $tenantId -Credential $spCredential 
 - **The page shows addresses.** Details lists the nodes' management addresses, the resource group and the first 8 characters of the subscription, and the logs hold whatever the nodes log (secrets are masked, not guaranteed absent). Treat the page and the export like the deployment itself.
 - **Remote access** is an SSH tunnel or a remote desktop session, never a changed binding. Open the printed URL on the machine where Sonar runs (or through the tunnel, with the same `?t=` URL).
 
+## A status page for a phone
+
+**When:** you are away from the workstation and want the phases, the steps and the errors of a run on a phone, or to send them to someone who has no access.
+
+```powershell
+# 1. record the run (or use a recording you already have)
+./Start-AzlSonar.ps1 -InfrastructureFile ./infrastructure.yml -Record ./recordings/clus01.jsonl -Publishable
+# 2. one self-contained page from the recording
+./scripts/Export-SonarBundle.ps1 -Recording ./recordings/clus01.jsonl -OutDirectory ./status
+```
+
+`./status/<name>-report.html` is one file: no script, no link, no external resource, so it opens from a mail attachment, a chat or a file share. It starts with *at a glance* numbers (phases, steps, steps with errors, failed), then the phases, the validation, deployment and update steps and the errors, and the warning and error log lines. On a narrow screen the tables scroll sideways inside their box and the padding shrinks. A recording made with `-Publishable` (or rewritten with `scripts/Protect-Recording.ps1`) has every identifier replaced by a pseudonym and is checked before it is kept, so the page holds no secrets and no identifiers and is safe to publish; a normal recording keeps the identifiers. This is a snapshot of a run, not a live view: make the page again for a newer one. A live view from a phone needs the [remote service](./remote-service.md), which is a roadmap item.
+
 ## Record and share a session
 
 ```powershell

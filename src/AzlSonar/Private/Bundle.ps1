@@ -193,12 +193,17 @@ function Export-AzlSonarBundle {
     $null = $h.Append('body{margin:0;padding:24px 16px;background:var(--bg);color:var(--fg);font:14px/1.5 system-ui,Segoe UI,sans-serif}main{max-width:1100px;margin:0 auto}h1{font-size:22px;margin:0 0 4px}h2{font-size:16px;margin:28px 0 8px}p.m{color:var(--muted);margin:2px 0}')
     $null = $h.Append('table{border-collapse:collapse;width:100%}th,td{border-bottom:1px solid var(--line);padding:5px 8px;text-align:left;vertical-align:top}th{color:var(--muted);font-weight:600;font-size:12px}td.n{font-variant-numeric:tabular-nums;white-space:nowrap}')
     $null = $h.Append('.s-success{color:var(--ok)}.s-error{color:var(--err);font-weight:600}.s-running{color:var(--run)}.bar{display:inline-block;height:8px;background:var(--bar);border-radius:3px;vertical-align:middle}pre{white-space:pre-wrap;overflow-wrap:anywhere;margin:0;font:12px/1.4 ui-monospace,Consolas,monospace}.note{border-left:3px solid var(--line);padding:4px 10px;color:var(--muted);margin:8px 0}')
+    # A phone: tables scroll sideways inside their box instead of widening the page, the wide bar column goes, the padding shrinks.
+    $null = $h.Append('.t{overflow-x:auto;-webkit-overflow-scrolling:touch}.glance{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}.glance span{border:1px solid var(--line);border-radius:6px;padding:4px 10px}@media (max-width:640px){body{padding:12px 8px;font-size:15px}h1{font-size:19px}th,td{padding:4px 5px}td:last-child .bar{display:none}.glance span{flex:1 1 40%}}')
     $null = $h.Append('</style></head><body><main>')
     $null = $h.Append('<h1>AzL Sonar report: ').Append((& $enc $rec.Cluster)).Append('</h1>')
     $null = $h.Append('<p class="m">Recording ').Append((& $enc $rec.Name)).Append(' &middot; ').Append((& $enc $rec.Start.ToString($iso, $culture))).Append(' to ').Append((& $enc $rec.End.ToString($iso, $culture))).Append(' &middot; ').Append(@($rec.Sessions).Count).Append(' session(s)</p>')
     if ($summary.Contains('phase')) {
         $null = $h.Append('<p class="m">Phase ').Append((& $enc $summary['phase'])).Append(' &middot; mode ').Append((& $enc $summary['mode'])).Append(' &middot; ARM ').Append((& $enc $summary['provisioningState'])).Append('</p>')
     }
+    # At a glance: the numbers a phone shows first.
+    $stepsFailed = @($steps | Where-Object { $_.status -eq 'error' }).Count
+    $null = $h.Append('<div class="glance"><span>').Append($phaseRows.Count).Append(' phase(s)</span><span>').Append($steps.Count).Append(' step(s)</span><span class="').Append($(if ($errorRows.Count -gt 0) { 's-error' } else { 's-success' })).Append('">').Append($errorRows.Count).Append(' with errors</span><span>').Append($stepsFailed).Append(' failed</span></div>')
     $null = $h.Append('<div class="note">Made from a recording. Identifiers are as recorded unless the recording was made with -Publishable. Update, add node and repair tracks are built from the Microsoft Learn REST reference and are unverified against a live run.</div>')
 
     $null = $h.Append('<h2>Phases</h2><table><thead><tr><th>Phase</th><th>Start (UTC)</th><th>End (UTC)</th><th>Duration</th></tr></thead><tbody>')
@@ -240,8 +245,10 @@ function Export-AzlSonarBundle {
         $null = $h.Append('</tbody></table>')
     }
     $null = $h.Append('</main></body></html>')
+    # Every table sits in a box that scrolls sideways on a narrow screen.
+    $html = $h.ToString().Replace('<table>', '<div class="t"><table>').Replace('</table>', '</table></div>')
     $reportPath = Join-Path -Path $out -ChildPath "$Name-report.html"
-    [System.IO.File]::WriteAllText($reportPath, $h.ToString(), [System.Text.UTF8Encoding]::new($false))
+    [System.IO.File]::WriteAllText($reportPath, $html, [System.Text.UTF8Encoding]::new($false))
 
     return [pscustomobject]@{
         Timeline = $timelinePath

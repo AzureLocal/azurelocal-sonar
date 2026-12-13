@@ -71,3 +71,33 @@ Describe 'Export-AzlSonarBundle' {
         $r.LogLines | Should -Be 1
     }
 }
+
+Describe 'The report as a phone-readable status page' {
+    BeforeAll {
+        $script:PubOut = Join-Path $TestDrive 'pub'
+        $null = New-Item -ItemType Directory -Path $script:PubOut
+        $script:Pub = Join-Path $script:PubOut 'sample.publishable.jsonl'
+        $null = Export-AzlSonarPublishableRecording -Path (Join-Path $PSScriptRoot 'fixtures/recording-sample.jsonl') -Destination $script:Pub
+        $script:PubResult = Export-AzlSonarBundle -Recording $script:Pub -OutDirectory (Join-Path $TestDrive 'pub-bundle')
+        $script:PubHtml = Get-Content -LiteralPath $script:PubResult.Report -Raw
+    }
+    It 'is one self-contained file with a small-screen layout: viewport, scrolling tables, at-a-glance numbers' {
+        $script:PubHtml | Should -Match '<meta name="viewport" content="width=device-width, initial-scale=1">'
+        $script:PubHtml | Should -Match '@media \(max-width:640px\)'
+        $script:PubHtml | Should -Match '<div class="glance">'
+        $script:PubHtml | Should -Match '<div class="t"><table>'
+        ([regex]::Matches($script:PubHtml, '<table>')).Count | Should -Be ([regex]::Matches($script:PubHtml, '<div class="t"><table>')).Count -Because 'every table is inside a scrolling box'
+        $script:PubHtml | Should -Not -Match '<script'
+    }
+    It 'summarises the phases, the steps and the errors' {
+        $script:PubHtml | Should -Match '<h2>Phases</h2>'
+        $script:PubHtml | Should -Match '<h2>Deployment steps</h2>'
+        $script:PubHtml | Should -Match '<h2>Errors</h2>'
+        $script:PubResult.Phases | Should -BeGreaterThan 0
+    }
+    It 'made from a publishable recording it holds no identifiers of the run' {
+        $script:PubHtml | Should -Not -Match 'clus01'
+        $script:PubHtml | Should -Not -Match '\b(?:\d{1,3}\.){3}\d{1,3}\b'
+        $script:PubHtml | Should -Not -Match '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}' -Because 'GUIDs are replaced by pseudonyms'
+    }
+}
