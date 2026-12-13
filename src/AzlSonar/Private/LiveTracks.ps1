@@ -447,7 +447,7 @@ function Get-AzlSonarUpdateRunList {
 function Get-AzlSonarAzureUpdateState {
     <#
     .SYNOPSIS
-        The update track as Azure reports it: what Azure offers, the update that installs (or last failed), its newest run as a step tree, the run history and the verdict.
+        The update track as Azure reports it (checkedAt: when Sonar last asked; summaryRead: whether Azure had an update summary yet): what Azure offers, the update that installs (or last failed), its newest run as a step tree, the run history and the verdict.
     .DESCRIPTION
         Azure lags the cluster by many minutes; Get-AzlSonarUpdateState merges what the cluster itself says on top of this.
         Read-only GETs, all best effort (404 means the cluster has no update service data yet and returns an idle track):
@@ -479,6 +479,7 @@ function Get-AzlSonarAzureUpdateState {
 
     $result = [ordered]@{
         verified = $false; status = 'notstarted'; phase = 'idle'; level = 'neutral'; label = 'No update data from Azure yet'; ran = $false; nextAction = $null
+        checkedAt = (Format-AzlSonarDate $Now.ToUniversalTime()); summaryRead = $false
         summary = $null; active = $null; updates = @(); runs = @(); run = $null; tree = @(); counts = (Measure-AzlSonarStepTree -Tree @())
     }
     $clusterPath = '{0}/providers/Microsoft.AzureStackHCI/clusters/{1}' -f (Get-AzlSonarResourceGroupPath -Config $Config), [uri]::EscapeDataString($Config.clusterName)
@@ -488,6 +489,7 @@ function Get-AzlSonarAzureUpdateState {
         if ($summaryResponse.StatusCode -ne 200) { return $result }
         $summary = ConvertTo-AzlSonarUpdateSummary -Properties (Get-AzlSonarMember $summaryResponse.Body 'properties')
         $result.summary = $summary
+        $result.summaryRead = $true
         $result.label = 'No update has run'
 
         # What Azure offers: every update the service knows, with what its state means.

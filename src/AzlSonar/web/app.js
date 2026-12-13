@@ -850,6 +850,15 @@
   function updatePanels(upd) {
     if (!isObj(upd)) return [];
     var out = updateLocalPanels(upd), offers = arr(upd.updates).filter(isObj);
+    if (!offers.length && str(upd.checkedAt) && upd.source !== 'events') {
+      // A cluster that was just deployed does not list its first update right away. Say what Sonar asked and when, so an empty
+      // list is not read as "nothing to do". Sonar only reads; starting update discovery is a write that the toolkit does.
+      var at = parseTime(upd.checkedAt);
+      out.push({ node: '', title: 'Updates Azure offers', kind: 'idle', until: '', rows: [
+        { k: 'Offered', v: upd.summaryRead === true ? 'No update listed by Azure yet' : 'Azure has no update summary for this cluster yet' },
+        { k: 'Checked', v: (isNaN(at) ? str(upd.checkedAt) : fmtDateTime(at)) + '; Sonar asks again at every refresh, so the first update appears here as soon as Azure lists it' },
+        { k: 'Note', v: 'A freshly deployed cluster can take a while to list its first update. Starting update discovery changes Azure, so it is done by the toolkit, not by Sonar.' }] });
+    }
     if (offers.length) {
       var rows = offers.slice(0, 6).map(updateOfferRow);
       if (offers.length > 6) rows.push({ k: 'More', v: (offers.length - 6) + ' more updates are listed by Azure' });

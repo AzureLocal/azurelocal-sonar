@@ -2523,6 +2523,17 @@ test('updatePanels: the offered update with its next action link, and the Inform
   eq(/Install the Cluster-Aware Updating clustered role/.test(checks.rows[1].v), true);
 });
 
+test('updatePanels: nothing offered yet says when Sonar looked and that discovery is the toolkit\u2019s write; an offer replaces it', function () {
+  var none = { status: 'notstarted', phase: 'idle', level: 'neutral', updates: [], runs: [], checkedAt: '2026-12-12T10:00:00.000Z', summaryRead: true };
+  var p = m.updatePanels(none);
+  eq(p.length, 1); eq(p[0].title, 'Updates Azure offers'); eq(p[0].rows[0].v, 'No update listed by Azure yet');
+  eq(/toolkit/.test(p[0].rows[2].v), true);
+  eq(m.updatePanels({ updates: [], runs: [], checkedAt: '2026-12-12T10:00:00.000Z', summaryRead: false })[0].rows[0].v, 'Azure has no update summary for this cluster yet');
+  eq(m.updatePanels({ updates: [], runs: [] }).length, 0, 'no check time: no note (events-only or older state)');
+  var offered = m.updatePanels(liveUpdate());
+  eq(offered.filter(function (x) { return x.rows.some(function (r) { return r.k === 'Offered'; }); }).length, 0);
+});
+
 test('updatePanels: a Critical check makes the checks panel red; the history lists the runs', function () {
   var u = liveUpdate({ runs: [{ name: 'r1', update: 'Solution12.2611.1002.10', status: 'success', timeStarted: '2026-12-09T18:40:00Z', duration: 'PT0H40M' }] });
   u.summary.checkCounts = { total: 3, failed: 2, critical: 1, error: 0, warning: 0, informational: 1, other: 0 };

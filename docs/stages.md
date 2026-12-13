@@ -261,6 +261,8 @@ Azure Local is updated about once a month. The **Update** tile and mode follow t
 | Red | An update failed (`InstallationFailed`, `PreparationFailed`, `HealthCheckFailed`, `DownloadFailed`, `ScanFailed`), or a readiness check of severity Critical or Error failed. | *Failed*, *Readiness check failed* |
 | Green | An update run finished and the summary is `AppliedSuccessfully` again. | *Done* |
 
+**Checked after a deployment, and again and again.** From the moment the deployment has succeeded (and always in the standalone Update monitor) every refresh reads the update summary and the list of updates, so the first update shows as soon as Azure lists it; nothing needs a restart. When Azure lists nothing yet the *Updates Azure offers* panel says so: *No update listed by Azure yet* (or *Azure has no update summary for this cluster yet*), when Sonar last asked, and that a freshly deployed cluster can take a while to list its first update. Starting update discovery changes Azure, so the toolkit does it; Sonar only reads. The monthly update is followed the same way standalone (`-Monitor Update`) and after a deployment (the Auto flow).
+
 **What Azure offers.** The *Updates Azure offers* panel lists every update with its name, version, package type (`Solution` or `SBE`), description and what its state means:
 
 | Azure state | Sonar says | Colour |

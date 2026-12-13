@@ -174,6 +174,42 @@ Describe 'Get-AzlSonarRunningArmDeployment and the poller (mocked ARM)' {
         $state.update.phase | Should -Be 'idle'
         $state.update.verified | Should -BeFalse
     }
+
+    It 'after a deployment every poll reads the update summary and the updates: a freshly deployed cluster offers none yet, then the first update appears' {
+        $dep = [pscustomobject]@{ status = 'Success'; steps = @([pscustomobject]@{ name = 'All'; fullStepIndex = '0'; status = 'Success'; startTimeUtc = '2026-10-10T18:00:00Z'; endTimeUtc = '2026-10-10T19:00:00Z' }) }
+        $settings = [pscustomobject]@{ properties = [pscustomobject]@{ deploymentMode = 'Deploy'; provisioningState = 'Succeeded'; reportedProperties = [pscustomobject]@{ validationStatus = (Get-SonarValidationSuccessFixture); deploymentStatus = $dep } } }
+        Add-Route 'deploymentSettings/default' (New-SonarArmResponse 200 $settings)
+        Add-Route 'HybridCompute/machines/' (New-SonarArmResponse 200 ([pscustomobject]@{ properties = [pscustomobject]@{ status = 'Connected'; lastStatusChange = '2026-10-11T17:00:00Z'; agentVersion = '1.50' } }))
+        Add-Route 'edgeMachines\?' (New-SonarArmResponse 404 $null)
+        # First poll: Azure has no update summary for the cluster yet (404). The track is idle and says when Sonar looked.
+        Add-Route 'updateSummaries' (New-SonarArmResponse 404 $null)
+        $first = Get-AzlSonarDeploymentState -Config $script:Cfg -Now $script:Now
+        $first.phase | Should -Be 'done'
+        $first.update.summaryRead | Should -BeFalse
+        $first.update.checkedAt | Should -Not -BeNullOrEmpty
+        @($first.update.updates).Count | Should -Be 0
+        # Second poll: the summary exists, still nothing offered.
+        $script:ArmRoutes.Clear()
+        Add-Route 'deploymentSettings/default' (New-SonarArmResponse 200 $settings)
+        Add-Route 'HybridCompute/machines/' (New-SonarArmResponse 200 ([pscustomobject]@{ properties = [pscustomobject]@{ status = 'Connected'; lastStatusChange = '2026-10-11T17:00:00Z'; agentVersion = '1.50' } }))
+        Add-Route 'edgeMachines\?' (New-SonarArmResponse 404 $null)
+        Add-Route 'updateSummaries' (New-SonarArmResponse 200 (Get-Fx 'update-summary-idle.json'))
+        Add-Route '/updates\?' (New-SonarArmResponse 200 @{ value = @() })
+        $second = Get-AzlSonarDeploymentState -Config $script:Cfg -Now $script:Now.AddMinutes(5)
+        $second.update.summaryRead | Should -BeTrue
+        @($second.update.updates).Count | Should -Be 0
+        # Third poll: Azure lists the first update; it is shown with what its state means, still read-only (GET only).
+        $script:ArmRoutes.Clear()
+        Add-Route 'deploymentSettings/default' (New-SonarArmResponse 200 $settings)
+        Add-Route 'HybridCompute/machines/' (New-SonarArmResponse 200 ([pscustomobject]@{ properties = [pscustomobject]@{ status = 'Connected'; lastStatusChange = '2026-10-11T17:00:00Z'; agentVersion = '1.50' } }))
+        Add-Route 'edgeMachines\?' (New-SonarArmResponse 404 $null)
+        Add-Route 'updateSummaries/default' (New-SonarArmResponse 200 (Get-Fx 'update-summary-live-no-update-yet.json'))
+        Add-Route '/updates\?' (New-SonarArmResponse 200 (Get-Fx 'updates-list-live-sbe-content.json'))
+        $third = Get-AzlSonarDeploymentState -Config $script:Cfg -Now $script:Now.AddMinutes(10)
+        @($third.update.updates).Count | Should -BeGreaterThan 0
+        $third.update.phase | Should -Be 'waiting'
+        $third.update.checkedAt | Should -Not -Be $first.update.checkedAt
+    }
 }
 
 Describe 'The update track (updateSummaries, updates, updateRuns)' {
