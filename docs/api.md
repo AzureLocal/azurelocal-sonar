@@ -667,6 +667,7 @@ The toolkit's ARM Validate and Deploy run, read from its event file (`armEventsP
 | `status`, `state` | `status` is `notstarted`, `running`, `success` or `error`; `state` is `waiting`, `checking`, `planned`, `validating`, `validated`, `awaitingapproval`, `deploying`, `deployed` or `failed`. |
 | `activePhase` | `validation`, `deployment` or empty. |
 | `awaitingApproval` | The run waits for an approval. |
+| `superseded`, `source`, `azureDeployment` | `superseded` is `true` when a deployment running in Azure that the toolkit did not submit started after the toolkit run's last event (the newest source wins); `source` is then `azure` (else `toolkit`) and `azureDeployment` is `{ name, timestamp, mode, newerThanToolkit }`, else `null`. The page does not show a superseded run as current. |
 | `run` | `runId`, `mode`, `cluster`, `started`, `completed`, `exitCode`, `state`, `finalState`, `template`, `parameterHash`, `schemaVersion`, `lastEventAt`, `events`, `message`, `nextAction`, `failed`, `planned`, `offline`, `approval`. |
 | `validation`, `deployment` | One phase each: `name`, `label`, `status`, `kind`, `text`, `started`, `completed`, `elapsedSeconds`, `deploymentName`, `submitted`, `attached`, `skipped`, `resumed`, `carriedOver`, `runId`, `checkCounts` (`total`, `failed`, `warning`, `skipped`, `passed`), `stepCounts`, `current` (`step`, `name`), `failing`, `knownIssue`, `hint`, `hintSource`, `preventiveHint`, `refused`, `message`, `nextAction`, `pollErrors`, `pollError`, `tree[]` (the checks before the submit, then the ARM steps). |
 | `hints[]` | Known-issue hints: `id`, `title`, `text`, `phase`, `preventive`, `step`. |
@@ -685,7 +686,7 @@ The pre-cluster verification gate, read from its event file (`verificationEvents
 | `verdict` | The gate's own word: empty, `Pass` or `Fail`. |
 | `run` | `runId`, `started`, `completed`, `lastEventAt`, `events`, `stale`, `schema`, `fileHash`, `currentFileHash` (the SHA-256 of the infrastructure file Sonar reads, or empty), `fileMatch` (`true`, `false`, or `null` when not compared), `expiresUtc`, `expiresInSeconds` (negative once expired). |
 | `counts`, `total`, `received`, `declaredTotal`, `done`, `reportedCounts`, `countsMismatch` | Checks by status (`Planned`, `Running`, `Passed`, `Failed`, `Warning`, `Skipped`, `NotApplicable`, `Fixed`); `total` is the planned count (the rows listed, or the count the run announced when larger); `received` the rows read; `declaredTotal` the announced count (0 when none); `done` the checks with a result; the counts the gate itself reported; `true` when the two differ. A check also has `planned` (it was listed as Planned first). |
-| `blockers`, `skippedBlocking` | Checks that block the deployment; skipped checks that block. |
+| `blockers`, `skippedBlocking`, `acceptedSkipped` | Checks that block the deployment; skipped checks that block; skipped checks the gate recorded as accepted with `-AcceptSkipped` (they do not block). |
 | `categories[]` | `{ id, name, status, blocks, counts, checks[] }`; failed checks first inside a category. Each check: `id`, `title`, `category`, `status`, `node`, `message`, `remedy`, `source`, `sourceUrl`, `blocking`, `blocks`, `seq`, `at`. |
 | `attention[]` | The blocking checks, with the same fields as a check. |
 | `warnings[]`, `guide` | Warnings; the URL of the guide. |
