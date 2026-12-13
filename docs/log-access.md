@@ -130,6 +130,8 @@ Which mode to run in, by phase:
 | After deployment, update, add node, repair | `-Credential` for the local administrator, as the tab says (Sonar switches to the domain account itself once a node reports it is ready). | See the tab |
 | A finished run, or no access to the node | `-Replay <recording>`, or no credential at all. | None |
 
+**During provisioning there are no node logs yet.** While the machines are being provisioned (the Discovery and Provisioning phases) Sonar does not show a red *Live logs are unavailable* banner, even when a log account is set and the node does not answer yet. The tailer reads *Node logs: not available yet*, the log pane says *No node logs yet* and the log access window says the same, in a neutral note. The note turns into the red banner only when the phase that writes node logs has started (Arc registration, Validate, Deploy and later) and the node still cannot be read.
+
 If the log pane says the live logs are unavailable, the message names the reason and the window's tab for your phase says which account and folders to use. The back end retries every 60 seconds, so a node that was rebooting comes back without a restart of Sonar.
 
 ## See also

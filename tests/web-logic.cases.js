@@ -2615,6 +2615,24 @@ test('Update view in the page: hostile check titles, remediation links and offer
     staticIcons(dom, 'update summary');
   });
 });
+test('tailerView: during provisioning an unreachable seed node is "no node logs yet", not an error; from Arc registration on it is an error', function () {
+  var down = { state: 'unavailable', reason: 'Cannot reach the logs on n1.', node: 'n1' };
+  var prov = { phase: 'provisioning', activePhase: 'provisioning' };
+  var v = m.tailerView(down, prov);
+  eq(v.state, 'notyet'); eq(v.bad, false); eq(v.label, 'Node logs: not available yet');
+  eq(m.tailerView(down, { phase: 'provisioning' }).bad, false);
+  eq(m.tailerView(down, { phase: 'arc-registration', activePhase: 'arc-registration' }).bad, true);
+  eq(m.tailerView(down, { phase: 'deployment', activePhase: 'deployment' }).state, 'unavailable');
+  eq(m.tailerView(down, { phase: 'deployment', activePhase: 'deployment' }).bad, true);
+  eq(m.tailerView({ state: 'connected', node: 'n1' }, prov).state, 'connected');
+  eq(m.nodeLogsNotYet(null), false);
+});
+
+test('emptyLogView: during provisioning the empty pane says there are no node logs yet', function () {
+  var v = m.emptyLogView({}, false, 0, 'notyet');
+  eq(v.title, 'No node logs yet.'); eq(v.kind, 'waiting');
+});
+
 
 // ---------------------------------------------------------------- the cluster's own update service (update.local, update.sources)
 

@@ -1044,11 +1044,23 @@
       return { state: 'reconnecting', bad: false, label: 'Reconnecting to node logs', reason: 'The seed node is probably restarting during the update; Sonar reconnects by itself and continues from the last line it read.' + (reason ? ' (' + reason + ')' : '') };
     }
     return { state: s, bad: down, label: 'Tailer: ' + (s === 'connected' ? 'connected' : s) + (s === 'connected' && isObj(t) && t.node ? ' to ' + t.node : ''), reason: reason };
+  // True while the run is in a phase that writes no node logs yet (discovery and provisioning: the machines are being
+  // given an OS). A tailer that cannot connect then is waiting, not failing; from Arc registration on it is an error.
+  function nodeLogsNotYet(state) {
+    if (!isObj(state)) return false;
+    var p = normPhase(state.phase), a = str(state.activePhase).toLowerCase();
+    var early = function (x) { return x === 'provisioning' || x === 'discovery'; };
+    return early(p) && (!a || early(normPhase(a)));
+  }
+
   }
 
   var CLUSTER_UPDATE_PHASE = { idle: 'Up to date', available: 'Update available', waiting: 'Waiting for content', preparing: 'Preparing', installing: 'Installing', failed: 'Failed', attention: 'Needs attention', unknown: 'Not known yet' };
   var CLUSTER_STATUS_KIND = { success: 'ok', running: 'run', error: 'err', notstarted: 'idle', skipped: 'ok', unknown: 'idle', warn: 'warn' };
 
+    if (down && nodeLogsNotYet(state)) {
+      return { state: 'notyet', bad: false, label: 'Node logs: not available yet', reason: 'The machines have no node logs yet: they are still being provisioned. Sonar tries again by itself and shows the logs as soon as the deployment phase that writes them has started.' };
+    }
   // The card of a mode: { name, title, kind, waiting, rows[{ k, v, warn }], failures[], lastError, tip } or null for a mode that is not cluster-level.
   function clusterCard(state, modeId) {
     if (CLUSTER_MODES.indexOf(modeId) < 0 || !isObj(state)) return null;
@@ -2209,6 +2221,7 @@
   function cloneJSON(v) { return v === undefined ? undefined : JSON.parse(JSON.stringify(v)); }
 
   // The ops that turn a into b (same rules as Compare-AzlSonarJsonNode in the back end).
+      if (str(tailer).toLowerCase() === 'notyet') return { kind: 'waiting', title: 'No node logs yet.', text: 'The machines are still being provisioned, so there are no node logs to read. They appear once the deployment phase that writes them has started.', actions: [] };
   function replayDiff(a, b, path, ops) {
     path = path || [];
     ops = ops || [];
@@ -2972,7 +2985,7 @@
       createLogStore: createLogStore, logStoreReset: logStoreReset, logStoreIngest: logStoreIngest,
       logStoreStreamOpened: logStoreStreamOpened, logStoreStreamClosed: logStoreStreamClosed,
       stepWindowOf: stepWindowOf, windowSignature: windowSignature, lineInWindow: lineInWindow, stepFilterChange: stepFilterChange,
-      safeLink: safeLink, updateLevel: updateLevel, updateChecks: updateChecks, updateTile: updateTile, updatePanels: updatePanels, updateFacts: updateFacts, updateActive: updateActive, tailerView: tailerView, updOf: updOf, updateNotices: updateNotices, updateLag: updateLag, updateLocalPanels: updateLocalPanels, localNodeFor: localNodeFor, versionChange: versionChange, __dom: function () {
+      safeLink: safeLink, updateLevel: updateLevel, updateChecks: updateChecks, updateTile: updateTile, updatePanels: updatePanels, updateFacts: updateFacts, updateActive: updateActive, tailerView: tailerView, nodeLogsNotYet: nodeLogsNotYet, updOf: updOf, updateNotices: updateNotices, updateLag: updateLag, updateLocalPanels: updateLocalPanels, localNodeFor: localNodeFor, versionChange: versionChange, __dom: function () {
         return { app: app, el: el, renderSummary: renderSummary, renderDetails: renderDetails, renderHelp: renderHelp, buildLine: buildLine,
           renderLiveNotes: renderLiveNotes, renderChips: renderChips, renderLogAccessWindow: renderLogAccessWindow, renderTree: renderTree, buildItem: buildItem };
       },
@@ -4370,7 +4383,7 @@
     if (!m) return;
     var last = app.store && app.store.lines.length ? parseTime(app.store.lines[app.store.lines.length - 1].received || app.store.lines[app.store.lines.length - 1].time) : NaN;
     var view = app.guidancePhase || phaseOfMode(currentModeId());
-    m.textContent = guidanceSummary(app.tailer, app.guidance ? phaseGuidance(view) : null, last, !!app.config);
+    m.textContent = guidanceSummary(tailerView(app.tailer, app.state).state === 'notyet' ? { state: 'not available yet' } : app.tailer, app.guidance ? phaseGuidance(view) : null, last, !!app.config);
   }
 
   function listOf(v) {
@@ -4551,7 +4564,7 @@
     $('tailer-alert').hidden = !v.bad;
     $('tailer-reason').textContent = v.bad ? (v.reason ? v.reason : 'No reason reported.') + (t.node ? ' (node ' + t.node + ')' : '') : '';
     if (app.lastAnnounced.tailer !== null && app.lastAnnounced.tailer !== state) {
-      announce(v.bad ? 'Live logs unavailable: ' + v.reason : state === 'reconnecting' ? 'Reconnecting to node logs.' : 'Log tailer ' + state + '.');
+      announce(v.bad ? 'Live logs unavailable: ' + v.reason : state === 'notyet' ? 'No node logs yet.' : state === 'reconnecting' ? 'Reconnecting to node logs.' : 'Log tailer ' + state + '.');
     }
     app.lastAnnounced.tailer = state;
   }
@@ -4570,6 +4583,8 @@
       app.fileSig = sig;
       sel.textContent = '';
       sel.appendChild(el('option', { value: '', text: 'All files (' + list.length + ')' }));
+    var note = $('tailer-note');
+    if (note) { note.hidden = state !== 'notyet'; if (state === 'notyet') $('tailer-note-text').textContent = v.reason; }
       list.forEach(function (p) { sel.appendChild(el('option', { value: p, title: p, text: basename(p) || p })); });
     }
     var cur = app.filter.file;
