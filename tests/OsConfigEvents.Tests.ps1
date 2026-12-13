@@ -636,3 +636,71 @@ Describe 'runs that go at the same time (one per node)' {
         $r.Names | Should -Contain 'n2'
     }
 }
+
+Describe 'OS configuration by route and version (recordings of both routes)' {
+    BeforeAll {
+        $script:RouteCfg = [pscustomobject]@{ osConfigEventsPath = 'x'; nodes = @([pscustomobject]@{ name = 'node-01' }, [pscustomobject]@{ name = 'node-02' }) }
+        $script:BuildRoute = {
+            param([string]$File, [string]$Route, [int]$Take = 0)
+            $lines = @(Get-Content -LiteralPath (Join-Path -Path $PSScriptRoot -ChildPath "fixtures/os-config/$File"))
+            if ($Take -gt 0) { $lines = @($lines | Select-Object -First $Take) }
+            InModuleScope AzlSonar -Parameters @{ L = $lines; C = $script:RouteCfg; R = $Route } {
+                param($L, $C, $R)
+                $store = [hashtable]::Synchronized(@{})
+                foreach ($x in $L) { Add-AzlSonarOsConfigEvent -Store $store -Line $x }
+                Get-AzlSonarOsConfigurationState -Store $store -Config $C -ExpectedRoute $R -ZtpNode @()
+            }
+        }
+        $script:StepOf = { param($Node, $Name) @($Node.tree | Where-Object { $_.osc.step -eq $Name })[0] }
+    }
+
+    It 'the ZTP route: the detected route and versions are shown per node, the steps ZTP did are not pending, nodes run in parallel' {
+        $s = & $script:BuildRoute 'ztp-route.os-configuration-events.jsonl' 'simplified' 5
+        foreach ($n in $s.nodes) {
+            $n.method | Should -Be 'Ztp'
+            $n.methodSource | Should -Be 'resolved'
+            $n.transport | Should -Be 'ArcRunCommand'
+            $n.versions.build | Should -Be '26100'
+            $n.versions.sbeVersion | Should -Be '5.0.2606.1616'
+            $n.mismatch | Should -BeFalse
+            @($n.warnings).Count | Should -Be 0
+            $h = & $script:StepOf $n 'Hostname'
+            $h.status | Should -Be 'skipped' -Because 'ZTP set the computer name; the run only checks it'
+            $h.osc.notApplicable | Should -BeTrue
+            $h.description | Should -Match 'Done by ZTP'
+            (& $script:StepOf $n 'ArcRegistration').status | Should -Be 'skipped'
+            (& $script:StepOf $n 'Dns').status | Should -Be 'notstarted' -Because 'a step the route does not do for you is still pending'
+        }
+        @($s.nodes | ForEach-Object { $_.name }) | Should -Be @('node-01', 'node-02')
+    }
+    It 'the ZTP route: the SBE copy, the driver install and its restart are followed, and both nodes converge independently' {
+        $s = & $script:BuildRoute 'ztp-route.os-configuration-events.jsonl' 'simplified' 8
+        $n1 = $s.nodes[0]; $n2 = $s.nodes[1]
+        $n1.state | Should -Be 'reconnecting'
+        $n2.state | Should -Not -Be 'converged' -Because 'node-02 has not finished while node-01 restarts'
+        $full = & $script:BuildRoute 'ztp-route.os-configuration-events.jsonl' 'simplified'
+        $full.nodes[0].restarts | Should -BeGreaterThan 0
+        @($full.nodes | ForEach-Object { $_.state }) | Should -Be @('converged', 'converged')
+        $full.ready | Should -BeTrue
+    }
+    It 'the ISO route: the detected route is Iso, nothing is marked as done by ZTP, and the computer name is a real step' {
+        $s = & $script:BuildRoute 'iso-route.os-configuration-events.jsonl' 'oem-image'
+        foreach ($n in $s.nodes) {
+            $n.method | Should -Be 'Iso'
+            $n.mismatch | Should -BeFalse
+            (& $script:StepOf $n 'ArcRegistration').osc.verifyOnly | Should -BeFalse
+        }
+        (& $script:StepOf $s.nodes[0] 'Hostname').status | Should -Be 'success'
+        (& $script:StepOf $s.nodes[1] 'Hostname').status | Should -Be 'notstarted'
+    }
+    It 'warns when the declared route and the route the evidence resolved disagree, even when the toolkit did not flag it' {
+        $s = & $script:BuildRoute 'iso-route.os-configuration-events.jsonl' 'simplified'
+        foreach ($n in $s.nodes) {
+            $n.mismatch | Should -BeTrue
+            $n.declaredMethod | Should -Be 'Ztp'
+            @($n.warnings) -join ' ' | Should -Match 'expects the Ztp route'
+        }
+        $same = & $script:BuildRoute 'ztp-route.os-configuration-events.jsonl' 'simplified'
+        @($same.nodes | Where-Object { $_.mismatch }).Count | Should -Be 0
+    }
+}

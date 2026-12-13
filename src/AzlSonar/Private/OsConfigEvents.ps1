@@ -939,6 +939,16 @@ function ConvertTo-AzlSonarOsConfigNode {
     $mismatch = [bool]$(if ($facts.ContainsKey('mismatch')) { $facts['mismatch'] } else { $false })
     $unique = [System.Collections.Generic.List[string]]::new()
     foreach ($w in $warnings) { if (-not $unique.Contains($w)) { $unique.Add($w) } }
+    # The toolkit flags a disagreement itself (mismatch). Sonar also compares what the configuration declares (the route of the
+    # master file, or ZTP events for the machine) with the method the evidence resolved, so a toolkit that did not flag it still
+    # gets a warning. Expected only: with no resolved method there is nothing to compare.
+    if ($methodResolved -and -not $mismatch -and $method -and $guess.Method -and $method -ne $guess.Method) {
+        $mismatch = $true
+        if ($ExpectedRoute) { $declared = [string]$ExpectedRoute }
+        $declaredMethod = [string]$guess.Method
+        $text = "The configuration expects the $($guess.Method) route ($($guess.Note)) but the evidence says $method. Check scenario.os_install and how the machine was installed."
+        if (-not $unique.Contains($text)) { $unique.Add($text) }
+    }
 
     # Steps.
     $byStep = @{}
@@ -1066,6 +1076,12 @@ function ConvertTo-AzlSonarOsConfigNode {
         $st = $stages[$step]
         $spec = $script:AzlSonarOsStep[$step]
         $verify = if ($st.stage -ne 'waiting') { $st.verifyOnly } else { $verifyDefault -and $step -in 'Hostname', 'ArcRegistration' }
+        # A step the route already did (ZTP sets the computer name and registers the machine) is not pending while the run has
+        # not reached it: it shows as not applicable, with the reason. Once the run reports the step, its events decide.
+        if ($st.stage -eq 'waiting' -and $verify) {
+            $st.stage = 'skipped'
+            $st.evidence = "Done by ZTP: $($spec.Name.ToLowerInvariant()) is already in place from provisioning. This run only checks it."
+        }
         $treeStatus = switch ($st.stage) {
             'waiting' { 'notstarted' } 'planned' { 'notstarted' } 'ok' { 'success' } 'info' { 'notstarted' } 'changing' { 'running' }
             'applied' { 'success' } 'verified' { 'success' } 'failed' { 'error' } 'blocked' { if ($runMode -eq 'Plan') { 'notstarted' } else { 'error' } } 'rolledback' { 'error' } 'refused' { 'error' } 'skipped' { 'skipped' } default { 'notstarted' }
