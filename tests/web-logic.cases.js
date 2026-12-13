@@ -1519,6 +1519,26 @@ test('ARM tiles: nothing from the feed keeps the Validate and Deployment tiles a
   eq([without.validate.status, without.deploy.status], ['idle', 'idle']);
 });
 
+test('ARM: a toolkit run superseded by a deployment submitted by hand is not shown as current; the Azure deployment is', function () {
+  var stale = armAt(0.9);
+  stale.superseded = true; stale.source = 'azure';
+  stale.azureDeployment = { name: 'manual-deploy', mode: 'Incremental', timestamp: '2026-11-07T12:30:00.000Z', newerThanToolkit: true };
+  var s = armState(stale);
+  eq(m.armSuperseded(s), true);
+  eq(m.armPhaseOf(s, 'validation'), null, 'the stale toolkit phase is hidden');
+  eq(m.armActiveMode(s), '');
+  eq(m.armOverall(s), null);
+  var t = armTiles(s);
+  eq([t.validate.status, t.deploy.status], ['idle', 'idle'], 'no stale toolkit tile');
+  var facts = m.armExternalFacts(s);
+  eq(facts[0].k, 'Running in Azure');
+  eq(/manual-deploy \(Incremental\).*not submitted by the toolkit/.test(facts[0].v), true);
+  // Not superseded: unchanged.
+  var live = armState(armAt(0.9));
+  eq(m.armSuperseded(live), false); eq(m.armExternalFacts(live), []);
+  eq(m.armPhaseOf(live, 'validation') !== null, true);
+});
+
 test('ARM tiles: checks that failed before the submit turn Validate red with the count, while Azure has no steps', function () {
   var t = armTiles(armState(armBlocked()));
   eq([t.validate.status, t.validate.line], ['err', '2 checks failed']);
@@ -2279,6 +2299,16 @@ test('Verification mode: becomes the active mode after OS configuration, never b
   eq(m.activeModeId(validating), 'validate', 'Azure validation is further on');
 });
 
+test('Verification summary: a pass with accepted skipped checks shows the accepted count, not "each one blocks the gate"', function () {
+  var acc = vfCheck('identity.ad-prepared', 'identity', 'Skipped', { message: 'Accepted.', blocks: false, accepted: true });
+  var s = vfState('pass', { counts: { Passed: 1, Failed: 0, Warning: 0, Skipped: 1, NotApplicable: 0, Fixed: 0, Running: 0 }, total: 2, blockers: 0, skippedBlocking: 0, acceptedSkipped: 1, attention: [],
+    categories: [{ id: 'identity', name: 'Identity', status: 'Skipped', blocks: false, counts: { Skipped: 1 }, checks: [acc] }] });
+  var sm = m.summaryFor(s, 'verify', { nodes: [] });
+  eq(sm.chip.kind === 'err', false);
+  var skippedFact = sm.facts.filter(function (f) { return f.k === 'Skipped'; })[0];
+  eq(skippedFact.v, '1 (1 accepted with -AcceptSkipped)'); eq(skippedFact.warn, false);
+});
+
 test('Verification summary: verdict chip and banner, counts by status (failed first), skipped called out as blocking', function () {
   var s = vfState('fail');
   var sm = m.summaryFor(s, 'verify', { nodes: [] });
@@ -2299,16 +2329,6 @@ test('Verification summary: Pass, Running and Expired', function () {
   eq(pass.chip, { kind: 'ok', text: 'Pass' }); eq(/^Verification passed: 5 checks, 1 warning\. Valid until /.test(pass.headline), true);
   eq(/Next: Validate$/.test(pass.headline), true); eq(pass.panels[0].kind, 'ok'); eq(pass.panels[0].rows[0].v, 'Nothing blocks the cluster deployment');
   var run = m.summaryFor(vfState('running'), 'verify', {});
-test('Verification summary: a pass with accepted skipped checks shows the accepted count, not "each one blocks the gate"', function () {
-  var acc = vfCheck('identity.ad-prepared', 'identity', 'Skipped', { message: 'Accepted.', blocks: false, accepted: true });
-  var s = vfState('pass', { counts: { Passed: 1, Failed: 0, Warning: 0, Skipped: 1, NotApplicable: 0, Fixed: 0, Running: 0 }, total: 2, blockers: 0, skippedBlocking: 0, acceptedSkipped: 1, attention: [],
-    categories: [{ id: 'identity', name: 'Identity', status: 'Skipped', blocks: false, counts: { Skipped: 1 }, checks: [acc] }] });
-  var sm = m.summaryFor(s, 'verify', { nodes: [] });
-  eq(sm.chip.kind === 'err', false);
-  var skippedFact = sm.facts.filter(function (f) { return f.k === 'Skipped'; })[0];
-  eq(skippedFact.v, '1 (1 accepted with -AcceptSkipped)'); eq(skippedFact.warn, false);
-});
-
   eq(run.chip, { kind: 'run', text: 'Running' }); eq(/^The gate is running: 5 checks so far/.test(run.headline), true);
   var exp = m.summaryFor(vfState('expired', { verdict: 'Pass', blockers: 0, skippedBlocking: 0, attention: [] }), 'verify', {});
   eq(exp.chip, { kind: 'err', text: 'Expired' }); eq(/^The verification pass expired at /.test(exp.headline), true);

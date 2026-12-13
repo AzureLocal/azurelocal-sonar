@@ -1242,7 +1242,17 @@
 
   function armOf(state) { return isObj(state) && isObj(state.arm) ? state.arm : null; }
   function armHasData(arm) { return isObj(arm) && arm.hasData === true; }
-  function armPhaseOf(state, which) { var a = armOf(state); return a && isObj(a[which]) ? a[which] : null; }
+  // A toolkit run that a newer deployment running in Azure (submitted by hand) has superseded is stale: it is not shown as the current run.
+  function armSuperseded(state) { var a = armOf(state); return !!a && a.superseded === true; }
+  function armPhaseOf(state, which) { var a = armOf(state); return a && !armSuperseded(state) && isObj(a[which]) ? a[which] : null; }
+  // Facts about the deployment running in Azure that the toolkit did not submit: [{ k, v, warn }].
+  function armExternalFacts(state) {
+    var a = armOf(state), d = a && isObj(a.azureDeployment) ? a.azureDeployment : null, out = [];
+    if (!d || a.superseded !== true) return out;
+    out.push({ k: 'Running in Azure', v: (str(d.name) || 'a deployment') + (str(d.mode) ? ' (' + str(d.mode) + ')' : '') + (clock(d.timestamp) ? ' since ' + clock(d.timestamp) : '') + ', not submitted by the toolkit', warn: false });
+    out.push({ k: 'Toolkit run', v: 'older than that deployment; not shown as current', warn: false });
+    return out;
+  }
   function armPhaseHasData(ph) { return isObj(ph) && !!str(ph.status) && ph.status !== 'notstarted'; }
   // The tree of a phase: the checks group, then the steps group (both built by the back end).
   function armTreeOf(state, which) { var ph = armPhaseOf(state, which); return ph ? arr(ph.tree).filter(isObj) : []; }
@@ -2124,6 +2134,8 @@
           out.headline += '. Known failure: ' + str(aph.hint.title);
         }
         out.facts = armFacts(armOf(s), which);
+      } else if (armSuperseded(s)) {
+        out.facts = armExternalFacts(s).concat(out.facts || []);
       }
     }
     return out;
@@ -2337,7 +2349,9 @@
     var pdA = pdOf(s);
     if (pdHasData(pdA)) arr(pdA.warnings).slice(0, 2).forEach(function (w) { out.push({ kind: 'postdeploy', text: 'Post-deployment: ' + firstLine(w, 220) }); });
     var armA = armOf(s);
-    if (armHasData(armA)) {
+    if (armHasData(armA) && armA.superseded === true) {
+      arr(armA.warnings).slice(0, 2).forEach(function (w) { out.push({ kind: 'arm', text: 'ARM run: ' + firstLine(w, 220) }); });
+    } else if (armHasData(armA)) {
       arr(armA.hints).filter(isObj).forEach(function (h) {
         out.push({ kind: 'arm', text: (h.preventive === true ? 'Before Deploy: ' : 'Known failure: ') + str(h.title) + '. ' + firstLine(h.text, 300) });
       });
@@ -3032,7 +3046,7 @@
       oscOf: oscOf, oscNodes: oscNodes, oscHasData: oscHasData, osConfigTreeOf: osConfigTreeOf, oscMethodChip: oscMethodChip, oscVersionLines: oscVersionLines,
       oscCard: oscCard, oscHeadline: oscHeadline, oscFacts: oscFacts, oscCountdown: oscCountdown, fmtCountdown: fmtCountdown,
       oscDemoState: oscDemoState, oscDemoLines: oscDemoLines,
-      armOf: armOf, armHasData: armHasData, armPhaseOf: armPhaseOf, armPhaseHasData: armPhaseHasData, armTreeOf: armTreeOf, armActiveMode: armActiveMode,
+      armOf: armOf, armHasData: armHasData, armSuperseded: armSuperseded, armExternalFacts: armExternalFacts, armPhaseOf: armPhaseOf, armPhaseHasData: armPhaseHasData, armTreeOf: armTreeOf, armActiveMode: armActiveMode,
       armTile: armTile, armHeadline: armHeadline, armFacts: armFacts, armOverall: armOverall, armDemoState: armDemoState, armDemoLines: armDemoLines,
       vfOf: vfOf, vfPlanOf: vfPlanOf, vfPlanAlone: vfPlanAlone, vfHasData: vfHasData, vfStatus: vfStatus, vfChip: vfChip, vfHeadline: vfHeadline, vfTile: vfTile, vfFacts: vfFacts, vfPanels: vfPanels, vfTreeOf: vfTreeOf, vfIconKey: vfIconKey, VF_STATUS_ORDER: VF_STATUS_ORDER, MODE_IDS: MODE_IDS,
       pdOf: pdOf, pdHasData: pdHasData, pdKind: pdKind, pdHeadline: pdHeadline, pdTile: pdTile, pdFacts: pdFacts, pdPanels: pdPanels, pdTreeOf: pdTreeOf, pdIconKey: pdIconKey, pdTreeStatus: pdTreeStatus, pdTakeover: pdTakeover

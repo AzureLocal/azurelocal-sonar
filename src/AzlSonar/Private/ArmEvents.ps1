@@ -846,7 +846,10 @@ function Get-AzlSonarArmState {
         [Parameter(Mandatory)]
         [object]$Config,
 
-        [datetime]$Now = [datetime]::UtcNow
+        [datetime]$Now = [datetime]::UtcNow,
+
+        # The newest ARM deployment still running in Azure ({ name, timestamp, mode }; Get-AzlSonarRunningArmDeployment), or $null.
+        [AllowNull()][System.Collections.IDictionary]$AzureDeployment
     )
 
     $configured = [bool][string](Get-AzlSonarMember $Config 'armEventsPath' '')
@@ -899,12 +902,38 @@ function Get-AzlSonarArmState {
         }
         elseif ($run['Failed']) { $status = 'error'; $word = 'failed' }
     }
+    # The newest source wins (by timestamp). A deployment submitted by hand (portal, CLI) that is running in Azure and started after the
+    # toolkit run's last event is newer than the run: the toolkit run (often a finished Plan) is stale and must not be shown as current.
+    # The toolkit's own deployment is never "external": its name is on the validation or deployment phase.
+    $azureOut = $null
+    $superseded = $false
+    $supersededNote = ''
+    if ($null -ne $AzureDeployment -and $AzureDeployment.Contains('timestamp')) {
+        $azureAt = ConvertTo-AzlSonarUtcDate $AzureDeployment['timestamp']
+        $toolkitAt = $null
+        if ($hasData) {
+            $toolkitAt = ConvertTo-AzlSonarUtcDate $run['LastEventAt']
+            if ($null -eq $toolkitAt) { $toolkitAt = ConvertTo-AzlSonarUtcDate $run['Started'] }
+        }
+        $azureName = [string]$AzureDeployment['name']
+        $own = @($validation.deploymentName, $deployment.deploymentName) | Where-Object { $_ -and $_ -eq $azureName }
+        $newer = $null -ne $azureAt -and (-not $hasData -or ($null -ne $toolkitAt -and $azureAt -gt $toolkitAt))
+        $isOwn = @($own).Count -gt 0
+        $superseded = [bool]($hasData -and $newer -and -not $isOwn)
+        if ($null -ne $azureAt -and -not $isOwn) {
+            $azureOut = [ordered]@{ name = (Protect-AzlSonarText -Text $azureName); timestamp = (Format-AzlSonarDate $azureAt); mode = [string]$AzureDeployment['mode']; newerThanToolkit = [bool]$newer }
+        }
+        if ($superseded) {
+            $supersededNote = "The toolkit's last ARM run (last event $(Format-AzlSonarDate $toolkitAt)) is older than the deployment running in Azure since $(Format-AzlSonarDate $azureAt), which the toolkit did not submit. Sonar shows the Azure deployment, not the toolkit run."
+        }
+    }
     $hints = [System.Collections.Generic.List[object]]::new()
     foreach ($ph in @($validation, $deployment)) {
         if ($null -ne $ph.hint) { $hints.Add([ordered]@{ id = $ph.hint.id; title = $ph.hint.title; text = $ph.hint.text; phase = $ph.name; preventive = $false; step = $(if ($null -ne $ph.failing) { $ph.failing.step } else { '' }) }) }
         elseif ($null -ne $ph.preventiveHint) { $hints.Add([ordered]@{ id = $ph.preventiveHint.id; title = $ph.preventiveHint.title; text = $ph.preventiveHint.text; phase = $ph.name; preventive = $true; step = '0.41' }) }
     }
     $warnings = [System.Collections.Generic.List[string]]::new()
+    if ($supersededNote) { $warnings.Add($supersededNote) }
     foreach ($ph in @($validation, $deployment)) {
         if ($ph.pollErrors -gt 0) { $warnings.Add("$($ph.label): $($ph.pollError)") }
     }
@@ -916,6 +945,10 @@ function Get-AzlSonarArmState {
         status      = $status
         state       = $word
         activePhase = $activePhase
+        # superseded: a deployment running in Azure that the toolkit did not submit is newer than the toolkit run; azureDeployment: that deployment.
+        superseded  = [bool]$superseded
+        source      = $(if ($superseded) { 'azure' } else { 'toolkit' })
+        azureDeployment = $azureOut
         awaitingApproval = [bool]$awaiting
         run         = [ordered]@{
             runId         = $(if ($hasData) { [string]$run['RunId'] } else { '' })

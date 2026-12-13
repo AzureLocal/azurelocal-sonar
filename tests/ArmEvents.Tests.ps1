@@ -465,3 +465,53 @@ Describe 'the event level wins over the words of the text, and offline reads eit
         (Get-ArmFromLine -Line @((New-ArmLine -At (Get-ArmTime 0) -State RunStarted -Mode Plan), $line)).run.offline | Should -Be $Expected
     }
 }
+
+Describe 'The newest source wins: a deployment submitted by hand supersedes a stale toolkit run (issue 191)' {
+    BeforeAll {
+        # A Plan run that finished at T0+2 minutes: nothing was submitted.
+        $script:PlanRun = @(
+            (New-ArmLine -At (Get-ArmTime 0) -State RunStarted -Mode Plan -RunId p1),
+            (New-ArmLine -At (Get-ArmTime 1) -State PreconditionChecked -Step AzureContext -Mode Plan -RunId p1 -Extra @{ result = 'Passed' }),
+            (New-ArmLine -At (Get-ArmTime 2) -State RunCompleted -Mode Plan -RunId p1 -Extra @{ exitCode = 0; state = 'Planned' })
+        )
+        function global:Get-ArmWithAzure {
+            param([string[]]$Line, $Azure)
+            InModuleScope AzlSonar -Parameters @{ L = $Line; A = $Azure; N = $script:T0.AddMinutes(60) } {
+                param($L, $A, $N)
+                $store = [hashtable]::Synchronized(@{})
+                foreach ($x in $L) { Add-AzlSonarArmEvent -Store $store -Line $x }
+                Get-AzlSonarArmState -Store $store -Config ([pscustomobject]@{ armEventsPath = 'x' }) -Now $N -AzureDeployment $A
+            }
+        }
+    }
+    AfterAll { Remove-Item -LiteralPath 'Function:\Get-ArmWithAzure' -ErrorAction SilentlyContinue }
+
+    It 'marks the toolkit run superseded and shows the hand-submitted deployment when it started after the last toolkit event' {
+        $s = Get-ArmWithAzure -Line $script:PlanRun -Azure @{ name = 'manual-deploy'; timestamp = (Get-ArmTime 30); mode = 'Incremental' }
+        $s.superseded | Should -BeTrue
+        $s.source | Should -Be 'azure'
+        $s.azureDeployment.name | Should -Be 'manual-deploy'
+        $s.azureDeployment.newerThanToolkit | Should -BeTrue
+        ($s.warnings -join ' ') | Should -Match 'older than the deployment running in Azure'
+    }
+    It 'keeps the toolkit run current when it is newer than the deployment in Azure' {
+        $s = Get-ArmWithAzure -Line $script:PlanRun -Azure @{ name = 'manual-deploy'; timestamp = (Get-ArmTime -5); mode = 'Incremental' }
+        $s.superseded | Should -BeFalse
+        $s.source | Should -Be 'toolkit'
+    }
+    It 'does not treat the toolkit''s own deployment as external' {
+        $lines = @(
+            (New-ArmLine -At (Get-ArmTime 0) -State RunStarted -RunId d1),
+            (New-ArmLine -At (Get-ArmTime 1) -State RunStateChanged -RunId d1 -Extra @{ from = 'Validated'; to = 'Deploying' }),
+            (New-ArmLine -At (Get-ArmTime 1) -State DeploymentSubmitted -RunId d1 -Extra @{ deploymentName = 'toolkit-deploy' })
+        )
+        $s = Get-ArmWithAzure -Line $lines -Azure @{ name = 'toolkit-deploy'; timestamp = (Get-ArmTime 30); mode = 'Incremental' }
+        $s.superseded | Should -BeFalse
+        $s.azureDeployment | Should -BeNullOrEmpty
+    }
+    It 'without a deployment in Azure nothing changes' {
+        $s = Get-ArmWithAzure -Line $script:PlanRun -Azure $null
+        $s.superseded | Should -BeFalse
+        $s.azureDeployment | Should -BeNullOrEmpty
+    }
+}

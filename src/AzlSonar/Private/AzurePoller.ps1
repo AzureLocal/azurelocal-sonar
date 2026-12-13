@@ -1444,6 +1444,8 @@ function Get-AzlSonarDeploymentState {
     foreach ($profileWarning in @((Get-AzlSonarDeploymentProfile -Config $Config).warnings)) { $warnings.Add([string]$profileWarning) }
     $armDeployment = if ($provisioningStateValue -ne 'Succeeded') { Get-AzlSonarRunningArmDeployment -Config $Config } else { $null }
     $lag = Get-AzlSonarLagStatus -Mode $modeValue -DeploymentTree $deploymentTree -ProvisioningState $provisioningStateValue -SettingsModifiedAt ([string](Get-AzlSonarMember $settings.Body 'systemData.lastModifiedAt' '')) -LogHint $LogHint -ArmDeployment $armDeployment -Now $Now
+    # The newest source wins: a deployment submitted by hand and still running makes an older toolkit run stale (issue 191).
+    if ($null -ne $armDeployment) { $arm = Get-AzlSonarArmState -Store $ArmEvents -Config $Config -Now $Now -AzureDeployment $armDeployment }
     $environmentChecker = Get-AzlSonarEnvironmentCheckerStage -Mode $modeValue -DeploymentTree $deploymentTree -DeploymentStatus $deploymentStatus -ProvisioningState $provisioningStateValue -LogHint $LogHint
     if ($lag.detected -and $lag.kind -eq 'deploy-not-reported') {
         # Azure has no step yet: show the role:interface that runs on the seed node as the live step, marked as read from the node log.
@@ -1583,7 +1585,13 @@ function Add-AzlSonarEventSection {
     $ztpNodeNames = if ($null -ne $ztpStages) { [string[]]@($ztpStages.Keys | Where-Object { $_ -ne $script:AzlSonarZtpRunKey }) } else { [string[]]@() }
     $localName = [string](& $get 'LocalUserName')
     $State['osConfiguration'] = Get-AzlSonarOsConfigurationState -Store (& $get 'OsConfigEvents') -Config $Config -ExpectedRoute $route -ZtpNode $ztpNodeNames -RunCommand @{} -LogAccount (& $get 'LogAccount') -LocalUserName $localName
-    $State['arm'] = Get-AzlSonarArmState -Store (& $get 'ArmEvents') -Config $Config -Now $Now
+    # The deployment running in Azure was read by the Azure poll and rides in the previous arm object; keep comparing against it.
+    $previousAzure = $null
+    if ($State.Contains('arm') -and $State['arm'] -is [System.Collections.IDictionary] -and $State['arm'].Contains('azureDeployment') -and $State['arm']['azureDeployment'] -is [System.Collections.IDictionary]) {
+        $held = $State['arm']['azureDeployment']
+        $previousAzure = @{ name = [string]$held['name']; timestamp = $held['timestamp']; mode = [string]$held['mode'] }
+    }
+    $State['arm'] = Get-AzlSonarArmState -Store (& $get 'ArmEvents') -Config $Config -Now $Now -AzureDeployment $previousAzure
     $State['verification'] = Get-AzlSonarVerificationState -Store (& $get 'VerificationEvents') -Config $Config -Now $Now
     $State['postDeployment'] = Get-AzlSonarPostDeploymentSection -Config $Config -Store (& $get 'PostDeploymentEvents')
     $State['discovery'] = Get-AzlSonarDiscoveryState -Config $Config -Cache (& $get 'DiscoveryCache') -Now $Now
