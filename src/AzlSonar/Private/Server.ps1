@@ -1049,6 +1049,9 @@ function Start-AzlSonarServer {
         [ValidateRange(1, 65535)]
         [int]$Port = 8642,
 
+        # When the port is held by another process: take the next free port without asking.
+        [switch]$AutoPort,
+
         # Which stage to watch: Auto (the whole flow, as always) or one monitor. A single monitor shows only its tile and
         # reads only the sources it needs.
         [Parameter(ParameterSetName = 'Live')]
@@ -1318,22 +1321,16 @@ function Start-AzlSonarServer {
         Write-Warning "The page is missing ($($server.WebRoot)\index.html); the API still works."
     }
 
+    # The listener first: when the port is held by another process this explains what holds it and offers the next free port (-AutoPort takes it).
+    $opened = Start-AzlSonarListener -Port $Port -AutoPort:$AutoPort -Ask:(Test-AzlSonarInteractiveSession)
+    $listener = $opened.Listener
+    $Port = [int]$opened.Port
     $url = "http://localhost:$Port/"
     $openUrl = if ($accessToken) { $url + '?t=' + $accessToken } else { $url }
     # With a token file the launch output carries the path and not the token; the browser still gets the token in its address.
     # With a stable address the printed address is always the plain one: the browser keeps its sign-in after the first visit.
     $shownUrl = if ($tokenFilePath -or $stable) { $url } else { $openUrl }
     $tokenFileWritten = $false
-    $listener = [System.Net.HttpListener]::new()
-    $listener.Prefixes.Add($url)
-    $listener.Prefixes.Add("http://127.0.0.1:$Port/")
-    try {
-        $listener.Start()
-    }
-    catch {
-        $listener.Close()
-        throw "Cannot listen on $url ($($_.Exception.Message)). Is the port in use? Choose another with -Port."
-    }
 
     $workers = [System.Collections.Generic.List[hashtable]]::new()
     try {

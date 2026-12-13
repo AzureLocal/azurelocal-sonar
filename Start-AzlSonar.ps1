@@ -32,6 +32,11 @@
     Path to a recording (.jsonl or .jsonl.gz) to play instead of watching a live deployment.
 .PARAMETER Port
     Local port for the web view. Default 8642.
+.PARAMETER AutoPort
+    When the port's URL registration is held by another process, take the next free port by itself. Without it Sonar says what
+    holds the port (the URL reservation from netsh http show urlacl and the owning process, where Windows reports them) and, in an
+    interactive session, asks whether to use the next free port; in a non-interactive session it stops and names the port to give
+    as -Port.
 .PARAMETER NoAccessToken
     Turns the per-start access token off (also: accessToken: false in the config). The page then answers any account on this
     machine. For a single-user machine only. By default Sonar prints and opens a URL that carries a one-time token.
@@ -145,6 +150,8 @@ param(
     [ValidateRange(1, 65535)]
     [int]$Port = 8642,
 
+    [switch]$AutoPort,
+
     [switch]$NoBrowser,
 
     [switch]$NoAccessToken,
@@ -225,6 +232,7 @@ $serverParameters = @{
     Port      = $Port
     NoBrowser = $NoBrowser
 }
+if ($AutoPort) { $serverParameters.AutoPort = $true }
 if ($NoAccessToken) { $serverParameters.NoAccessToken = $true }
 if ($PSBoundParameters.ContainsKey('TokenFile')) { $serverParameters.TokenFile = $TokenFile }
 if ($Force) { $serverParameters.Force = $true }
