@@ -318,3 +318,22 @@ Stopping Sonar changes nothing in Azure or on the machines. Start it again with 
 - **Kept:** a recording is appended to, with a new `session` header, so the replay shows both parts. Everything else is read again: the step tree, the machines and the phase come from Azure at the first poll, and the ZTP event file is read from its start, so the ZTP lines and steps reappear in full.
 - **Not kept:** the browser page notices the restart by the instance id and reloads itself; the log pane starts again from the files on the seed node that are still active, and the log account is asked again (use `-Credential` to avoid that).
 - **When to restart:** after the master file or the config file changes the node set, the route or the identity model (see [Configuration](./config.md#what-happens-to-a-running-sonar)); when the log account changed (for example after deployment renames `Administrator`).
+
+## When the port is taken
+
+Sonar listens on `http://localhost:<port>/` (default 8642). When another process holds the port, or holds the registration of that URL (a URL reservation, or another program that listens on it), Windows refuses the listener and Sonar does not just fail. It says:
+
+- the port that is not available and the system's own reason;
+- what holds it, where Windows reports it: the URL reservation (`netsh http show urlacl url=http://localhost:<port>/`, with the user it is reserved for) and the process that listens on the port (name and process ID). When nothing can be identified it says so and names the two commands to check (`netsh http show urlacl` and `netstat -ano`);
+- the next free port above it, tried within the valid range (up to 65535, at most 50 ports on).
+
+What happens next depends on the session:
+
+| Session | What Sonar does |
+| --- | --- |
+| Interactive | Asks `Use the next free port, <n>, instead? [Y/n]`. Yes (or Enter) starts on that port and prints its address; no stops. |
+| `-AutoPort` | Takes the next free port by itself and warns which one. |
+| Non-interactive (a pipeline, a scheduled task) without `-AutoPort` | Stops with the message and the port to give as `-Port <n>`. |
+| `-Port <n>` | Always the port you name; if that one is taken the same message appears. |
+
+The page address, the token file and the stable address all use the port Sonar really took: read the address it prints. The stable-address sign-in is per port, so a browser needs the token file once for a new port. Sonar only reads the reservation and the TCP table; it never changes either.

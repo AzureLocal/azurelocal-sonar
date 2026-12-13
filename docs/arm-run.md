@@ -13,6 +13,14 @@ Azure's own step list only exists once a deployment is submitted. The event file
 - **The Details panel.** *ARM run events* under Sources (events read, the newest one, whether the file exists yet) and an *ARM Validate and Deploy* group with the run, the template and parameter hash, the state of each phase and the known failure.
 - **The log pane.** Each event is a line tagged `[arm]` (file `arm-events`), with the event's own time.
 
+## The newest source wins
+
+The toolkit's event file is one source; the deployment Azure reports is another. They can disagree in time: a toolkit **Plan** run finished an hour ago and nothing was submitted, and meanwhile someone submitted a deployment by hand (the portal, Azure CLI) and it is running. Sonar compares the **timestamps**: the newest ARM deployment still running in the resource group (read-only, the same read that labels Azure lag) against the last event of the toolkit run.
+
+- When the deployment running in Azure started **after** the toolkit run's last event, and its name is not one the toolkit submitted (its own `deploymentName` is on the phase), the toolkit run is **superseded**: `arm.superseded` is `true`, `arm.source` is `azure`, and `arm.azureDeployment` carries `name`, `timestamp` and `mode`. The page then stops showing the stale toolkit run as current (no *Plan ready* tile, no stale checks tree or headline) and the summary box shows *Running in Azure: `<name>` (`<mode>`) since `<time>`, not submitted by the toolkit*, with *Toolkit run: older than that deployment; not shown as current*. The steps are Azure's own. A note under the header says the same.
+- When the toolkit run is newer, or the Azure deployment is the toolkit's own, nothing changes.
+- With no deployment running in Azure there is nothing to compare and the toolkit run is shown as before.
+
 ## The states
 
 | State | Tile | What it means |

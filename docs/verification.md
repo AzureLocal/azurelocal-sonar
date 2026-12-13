@@ -19,6 +19,7 @@ Sonar follows the events file and shows it as the **Verification** tile and mode
 - **The planned checks, from the first event.** When the gate writes its checks as `Planned` first (below), the whole list is on the page from the first event, grouped by category, and each row changes as its result arrives: *Planned*, *Running*, *Passed*, *Warning*, or *Failed* / *Skipped* (blocking). The total is the **planned** count, not the number received so far: the tile reads *Running · 12 of 91* and the summary *12 of 91 checks done*. A page opened mid-run builds the same list from the whole file, so it looks the same as one that watched from the start.
 - **The checks, by category.** Azure, Identity, Nodes, Network, Storage, Readiness; inside a category the failed checks come first. Each check shows its status, the machine it ran on, what was found (`message`), what to do (`remedy`) and the `source` of the rule. A source that is an `https` link to a documentation site (learn.microsoft.com, azurelocal.cloud, github.com) is a link; anything else is shown as text.
 - **Skipped is its own state.** A **Skipped** check is not *Not applicable*. It means the gate could not check it, so it cannot pass: it is marked *Skipped: blocks the gate*, counted apart, and keeps the verdict at Fail. A *Not applicable* check is grey and does not block.
+- **Skipped and accepted.** When the operator ran the gate with `-AcceptSkipped <check id>`, the gate records that: the skipped check's message says `ACCEPTED by the operator with -AcceptSkipped <id>`, and the report lists it in `acceptedSkipped` (a check line may carry `accepted: true`, and the `RunCompleted` line `acceptedSkipped: [ids]`). Sonar honours it: that check is marked *Skipped: accepted*, counts as accepted (not as blocking), and a gate that passed with every skip accepted shows **Pass**. Any other Skipped check still blocks, whatever its `blocking` field says, and a Pass with one unaccepted skip is still shown as Fail.
 - **The log pane.** Each event is a line tagged `[verify]` (file `verification-events`) with the event's own time. A Failed check is an error line; Skipped and Warning are warning lines.
 
 ## The Plan, before the gate has run
@@ -51,7 +52,7 @@ The events file can hold more than one run, and the gate may write a new file fo
 - a run with no `RunCompleted` line is **Running**;
 - a file that is missing, empty or not there yet is *waiting*, never an error.
 
-Sonar never shows green by accident. If the gate wrote `verdict: Pass` but a check in the same run is Failed (and blocking) or Skipped, Sonar shows **Fail** and says why in the notes: the checks win over the verdict.
+Sonar never shows green by accident. If the gate wrote `verdict: Pass` but a check in the same run is Failed (and blocking) or Skipped and not accepted with `-AcceptSkipped`, Sonar shows **Fail** and says why in the notes: the checks win over the verdict.
 
 ## The states
 
@@ -113,7 +114,7 @@ One JSON object per line (JSON Lines), schema 1. Sonar reads the fields it knows
 | `status` | Check | `Planned`, `Running`, `Passed`, `Failed`, `Warning`, `Skipped`, `NotApplicable` or `Fixed`. |
 | `planned` | RunStarted | Optional: how many checks the run will make. Sonar uses it as the total while fewer rows have been read. |
 | `node` | Check | The machine; empty for a check of the whole environment. |
-| `blocking` | Check | Whether a failure stops the cluster deployment. A Skipped check blocks whatever this says. |
+| `blocking` | Check | Whether a failure stops the cluster deployment. A Skipped check blocks whatever this says, unless the gate recorded it as accepted (`-AcceptSkipped`). |
 | `verdict`, `counts`, `fileHash`, `expiresUtc` | RunCompleted | `Pass` or `Fail`; the checks by status; the hash of the infrastructure file the verdict is for; when the verdict stops being valid. |
 
 ### The planned-checks event
