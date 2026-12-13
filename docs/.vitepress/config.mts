@@ -35,6 +35,8 @@ export default defineConfig({
       { text: 'Following a ZTP run', link: '/ztp' },
       { text: 'How it works', link: '/how-it-works' },
       { text: 'API reference', link: '/api' },
+      { text: 'Event contract', link: '/reference/events' },
+      { text: 'Publishable recordings', link: '/reference/publishable-recordings' },
       { text: 'Design', link: '/design' },
       { text: 'Remote service (roadmap)', link: '/remote-service' },
       { text: 'Research and live findings', link: '/research' },
