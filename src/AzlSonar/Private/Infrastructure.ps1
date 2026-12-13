@@ -719,6 +719,7 @@ function Update-AzlSonarFeedPath {
         on. A key the running configuration followed is only changed to a non-empty value: a feed that was not followed at start
         has no loop to follow it (restart Sonar), and an emptied key keeps the file the loop already follows.
     #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Copies values into the in-memory configuration only; nothing outside the process changes.')]
     [CmdletBinding()]
     [OutputType([string[]])]
     param([Parameter(Mandatory)][object]$Config, [Parameter(Mandatory)][object]$Fresh)

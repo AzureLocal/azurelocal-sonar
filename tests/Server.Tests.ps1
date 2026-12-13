@@ -641,12 +641,13 @@ Describe 'Start-AzlSonarServer end to end (random port, mocked poller and tailer
         Mock -ModuleName AzlSonar -CommandName Assert-AzlSonarAzContext -MockWith { }
         Mock -ModuleName AzlSonar -CommandName Resolve-AzlSonarCredential -MockWith { $null }
         Mock -ModuleName AzlSonar -CommandName Start-AzlSonarWorker -MockWith { throw 'Workers must not start.' }
+        Mock -ModuleName AzlSonar -CommandName Test-AzlSonarInteractiveSession -MockWith { $false }
         $port = Get-SonarFreeTcpPort
         $blocker = [System.Net.HttpListener]::new()
         $blocker.Prefixes.Add("http://localhost:$port/")
         $blocker.Start()
         try {
-            { Start-AzlSonarServer -ConfigPath $script:SecretConfigPath -Port $port -NoBrowser } | Should -Throw "*Cannot listen on http://localhost:$port/*"
+            { Start-AzlSonarServer -ConfigPath $script:SecretConfigPath -Port $port -NoBrowser } | Should -Throw "*Port $port is not available for http://localhost:$port/*"
         }
         finally {
             $blocker.Stop(); $blocker.Close()
@@ -660,13 +661,14 @@ Describe 'Start-AzlSonarServer end to end (random port, mocked poller and tailer
         Mock -ModuleName AzlSonar -CommandName Assert-AzlSonarAzContext -MockWith { throw 'No Azure sign-in is needed.' }
         Mock -ModuleName AzlSonar -CommandName Resolve-AzlSonarCredential -MockWith { throw 'The log account must not be asked for.' }
         Mock -ModuleName AzlSonar -CommandName Start-AzlSonarWorker -MockWith { throw 'Workers must not start.' }
+        Mock -ModuleName AzlSonar -CommandName Test-AzlSonarInteractiveSession -MockWith { $false }
         $port = Get-SonarFreeTcpPort
         $blocker = [System.Net.HttpListener]::new()
         $blocker.Prefixes.Add("http://localhost:$port/")
         $blocker.Start()
         try {
             # The taken port stops the start after the credential step: reaching it proves no prompt came first.
-            { Start-AzlSonarServer -ConfigPath $script:SecretConfigPath -Monitor $Monitor -Port $port -NoBrowser } | Should -Throw "*Cannot listen on http://localhost:$port/*"
+            { Start-AzlSonarServer -ConfigPath $script:SecretConfigPath -Monitor $Monitor -Port $port -NoBrowser } | Should -Throw "*Port $port is not available for http://localhost:$port/*"
         }
         finally {
             $blocker.Stop(); $blocker.Close()

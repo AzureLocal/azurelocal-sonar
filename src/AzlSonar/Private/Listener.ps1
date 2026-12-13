@@ -117,6 +117,7 @@ function Start-AzlSonarListener {
     .OUTPUTS
         A hashtable: Listener (started), Port (the port really used), Changed (true when it is not the one asked for).
     #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Opens a loopback listener in this process only; nothing outside the process changes.')]
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][ValidateRange(1, 65535)][int]$Port,
