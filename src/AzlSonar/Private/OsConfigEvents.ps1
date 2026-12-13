@@ -668,6 +668,12 @@ function Invoke-AzlSonarOsConfigEventLoop {
     $offsets = @{}
     while (-not $Shared.Stop) {
         try {
+            # The infrastructure file was edited and the path re-resolved (Update-AzlSonarFeedPath): follow the new file from its start.
+            $current = [string](Get-AzlSonarMember $Config 'osConfigEventsPath' '')
+            if ($current -and $current -ne $path) {
+                $path = $current; $offsets = @{}
+                if ($Shared.Contains('OsConfigEvents')) { foreach ($key in @($Shared['OsConfigEvents'].Keys)) { $Shared['OsConfigEvents'].Remove($key) } }
+            }
             # A file that is gone or got smaller (replaced, emptied): what the store holds came from a file that is gone, so start over.
             $files = @(Resolve-AzlSonarOsConfigEventFile -Path $path)
             $reset = $false

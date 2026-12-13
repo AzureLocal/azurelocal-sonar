@@ -263,6 +263,12 @@ function Invoke-AzlSonarUpdateEventLoop {
     $offset = [long]0
     while (-not $Shared.Stop) {
         try {
+            # The infrastructure file was edited and the path re-resolved (Update-AzlSonarFeedPath): follow the new file from its start.
+            $current = [string](Get-AzlSonarMember $Config 'updateEventsPath' '')
+            if ($current -and $current -ne $path) {
+                $path = $current; $offset = [long]0
+                if ($Shared.Contains('UpdateEvents')) { foreach ($k in @($Shared['UpdateEvents'].Keys)) { $Shared['UpdateEvents'].Remove($k) } }
+            }
             $chunk = Read-AzlSonarArmEventChunk -Path $path -Offset $offset
             if ($chunk.Truncated -and $Shared.Contains('UpdateEvents')) { foreach ($k in @($Shared['UpdateEvents'].Keys)) { $Shared['UpdateEvents'].Remove($k) } }
             $offset = [long]$chunk.Offset

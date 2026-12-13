@@ -130,6 +130,9 @@ function Invoke-AzlSonarZtpEventLoop {
     $offset = [long]0
     while (-not $Shared.Stop) {
         try {
+            # The infrastructure file was edited and the path re-resolved (Update-AzlSonarFeedPath): follow the new file from its start.
+            $current = [string](Get-AzlSonarMember $Config 'ztpEventsPath' '')
+            if ($current -and $current -ne $path) { $path = $current; $offset = [long]0 }
             $chunk = Read-AzlSonarZtpEventChunk -Path $path -Offset $offset
             $offset = [long]$chunk.Offset
             $lines = foreach ($raw in $chunk.Lines) { ConvertFrom-AzlSonarZtpEvent -Line $raw }

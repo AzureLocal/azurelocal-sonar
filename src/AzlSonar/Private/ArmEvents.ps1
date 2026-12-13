@@ -507,6 +507,12 @@ function Invoke-AzlSonarArmEventLoop {
     $offset = [long]0
     while (-not $Shared.Stop) {
         try {
+            # The infrastructure file was edited and the path re-resolved (Update-AzlSonarFeedPath): follow the new file from its start.
+            $current = [string](Get-AzlSonarMember $Config 'armEventsPath' '')
+            if ($current -and $current -ne $path) {
+                $path = $current; $offset = [long]0
+                if ($Shared.Contains('ArmEvents')) { foreach ($key in @($Shared['ArmEvents'].Keys)) { $Shared['ArmEvents'].Remove($key) } }
+            }
             $chunk = Read-AzlSonarArmEventChunk -Path $path -Offset $offset
             if ($chunk.Truncated -and $Shared.Contains('ArmEvents')) {
                 # The file was replaced or emptied: what the store holds came from a file that is gone.

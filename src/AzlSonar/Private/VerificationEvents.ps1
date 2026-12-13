@@ -444,6 +444,9 @@ function Invoke-AzlSonarVerificationEventLoop {
                 $head = $first
                 $fresh = @($lines | Select-Object -Skip $emitted)
                 $emitted = $lines.Count
+            # The infrastructure file was edited and the path re-resolved (Update-AzlSonarFeedPath): follow the new file.
+            $current = [string](Get-AzlSonarMember $Config 'verificationEventsPath' '')
+            if ($current -and $current -ne $configured) { $configured = $current; $stamp = $null; $head = $null; $emitted = 0 }
                 $logLines = foreach ($raw in $fresh) { ConvertFrom-AzlSonarVerificationEvent -Line $raw }
                 if (@($logLines).Count -gt 0) { Add-AzlSonarLogLine -Shared $Shared -Line @($logLines) }
                 if ($Shared.Contains('VerificationInfo')) { Update-AzlSonarVerificationInfo -Info $Shared['VerificationInfo'] -Line $fresh }

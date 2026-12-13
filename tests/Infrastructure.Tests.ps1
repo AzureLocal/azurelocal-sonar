@@ -602,3 +602,70 @@ Describe 'Infrastructure file: one events folder shared with the toolkit (D45)' 
         $config.osConfigEventsPath | Should -Be (Join-Path (Resolve-AzlEventsDirectory -Infrastructure $infra -InfrastructureFile $script:ToolkitCopy) 'os-configuration-events.jsonl')
     }
 }
+
+Describe 'Feed paths are re-resolved when the master file changes (issue 189)' {
+    It 'Update-AzlSonarFeedPath changes the paths that differ and names them' {
+        $names = InModuleScope AzlSonar {
+            $running = [pscustomobject]@{ armEventsPath = 'C:\old\arm.jsonl'; updateEventsPath = ''; ztpEventsPath = 'C:\same\z.jsonl' }
+            $fresh = [pscustomobject]@{ armEventsPath = 'C:\new\arm.jsonl'; updateEventsPath = 'C:\new\u.jsonl'; ztpEventsPath = 'C:\same\z.jsonl' }
+            $changed = Update-AzlSonarFeedPath -Config $running -Fresh $fresh
+            @{ Changed = @($changed); Arm = $running.armEventsPath; Ztp = $running.ztpEventsPath; Update = $running.updateEventsPath }
+        }
+        $names.Changed | Should -Be @('armEventsPath', 'updateEventsPath')
+        $names.Arm | Should -Be 'C:\new\arm.jsonl'
+        $names.Update | Should -Be 'C:\new\u.jsonl'
+        $names.Ztp | Should -Be 'C:\same\z.jsonl'
+    }
+
+    It 'does not blank a path the new file no longer gives' {
+        InModuleScope AzlSonar {
+            $running = [pscustomobject]@{ armEventsPath = 'C:\old\arm.jsonl' }
+            $changed = @(Update-AzlSonarFeedPath -Config $running -Fresh ([pscustomobject]@{ armEventsPath = '' }))
+            $changed.Count | Should -Be 0
+            $running.armEventsPath | Should -Be 'C:\old\arm.jsonl'
+        }
+    }
+
+    It 'a changed events folder in the file moves the running configuration to the new feeds on the next check, and says so' {
+        $work = Join-Path $TestDrive 'feeds.yml'
+        Copy-Item -LiteralPath $script:Fixture -Destination $work
+        $result = InModuleScope AzlSonar -Parameters @{ Path = $work } {
+            param($Path)
+            $config = Read-AzlSonarConfig -InfrastructureFile $Path
+            $before = [string]$config.armEventsPath
+            $state = @{ LastWrite = (Get-Item -LiteralPath $Path).LastWriteTimeUtc; Nodes = @($config.nodes); LastError = '' }
+            $text = (Get-Content -LiteralPath $Path -Raw) + "`ndeployment:`n  events_directory: 'moved-events'`n"
+            Set-Content -LiteralPath $Path -Value $text -Encoding utf8
+            (Get-Item -LiteralPath $Path).LastWriteTimeUtc = $state.LastWrite.AddMinutes(1)
+            $notice = Invoke-AzlSonarInfrastructureCheck -Path $Path -State $state -Config $config
+            @{ Before = $before; After = [string]$config.armEventsPath; Notice = $notice; Os = [string]$config.osConfigEventsPath }
+        }
+        $result.After | Should -Not -Be $result.Before
+        $result.After | Should -BeLike '*moved-events*arm-deployment-events.jsonl'
+        $result.Os | Should -BeLike '*moved-events*'
+        $result.Notice | Should -Match 'Feed paths re-resolved'
+        $result.Notice | Should -Match 'armEventsPath'
+    }
+
+    It 'the ARM feed loop follows the new path from its start after the configuration changed' {
+        $one = Join-Path $TestDrive 'arm-one.jsonl'
+        $two = Join-Path $TestDrive 'arm-two.jsonl'
+        Set-Content -LiteralPath $one -Value '{"ts":"2026-01-01T00:00:00Z","kind":"x"}' -Encoding utf8
+        Set-Content -LiteralPath $two -Value '{"ts":"2026-01-01T00:00:01Z","kind":"y"}' -Encoding utf8
+        $seen = InModuleScope AzlSonar -Parameters @{ One = $one; Two = $two } {
+            param($One, $Two)
+            $config = [pscustomobject]@{ armEventsPath = $One }
+            $shared = [hashtable]::Synchronized(@{ Stop = $false })
+            $paths = [System.Collections.Generic.List[string]]::new()
+            Mock Read-AzlSonarArmEventChunk { $paths.Add($Path); [pscustomobject]@{ Offset = [long]1; Lines = @(); Truncated = $false } }
+            Mock Wait-AzlSonarInterval {
+                if ($paths.Count -eq 1) { $config.armEventsPath = $Two }
+                if ($paths.Count -ge 2) { $shared.Stop = $true }
+            }
+            Invoke-AzlSonarArmEventLoop -Shared $shared -Config $config
+            @($paths)
+        }
+        $seen[0] | Should -Be $one
+        $seen[1] | Should -Be $two
+    }
+}

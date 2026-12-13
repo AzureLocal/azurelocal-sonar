@@ -708,6 +708,34 @@ function Compare-AzlSonarNodeSet {
     return [pscustomobject]@{ Added = $added; Removed = $removed; Changed = $changed; Different = (($added.Count + $removed.Count + $changed.Count) -gt 0) }
 }
 
+$script:AzlSonarFeedPathKeys = 'ztpEventsPath', 'osConfigEventsPath', 'armEventsPath', 'updateEventsPath', 'verificationEventsPath', 'discoveryPath'
+
+function Update-AzlSonarFeedPath {
+    <#
+    .SYNOPSIS
+        Copies the feed paths of a freshly read configuration into the running one and returns the names that changed (issue 189).
+    .DESCRIPTION
+        The feed loops read their path from the running configuration on every poll, so a new value is followed from the next poll
+        on. A key the running configuration followed is only changed to a non-empty value: a feed that was not followed at start
+        has no loop to follow it (restart Sonar), and an emptied key keeps the file the loop already follows.
+    #>
+    [CmdletBinding()]
+    [OutputType([string[]])]
+    param([Parameter(Mandatory)][object]$Config, [Parameter(Mandatory)][object]$Fresh)
+
+    $changed = [System.Collections.Generic.List[string]]::new()
+    foreach ($key in $script:AzlSonarFeedPathKeys) {
+        $old = [string](Get-AzlSonarMember $Config $key '')
+        $new = [string](Get-AzlSonarMember $Fresh $key '')
+        if (-not $new -or $new -eq $old) { continue }
+        if ($Config -is [System.Collections.IDictionary]) { $Config[$key] = $new }
+        elseif ($null -ne $Config.PSObject.Properties[$key]) { $Config.$key = $new }
+        else { continue }
+        $changed.Add($key)
+    }
+    return $changed.ToArray()
+}
+
 function Invoke-AzlSonarInfrastructureCheck {
     <#
     .SYNOPSIS
@@ -720,7 +748,9 @@ function Invoke-AzlSonarInfrastructureCheck {
     [OutputType([string])]
     param(
         [Parameter(Mandatory)][string]$Path,
-        [Parameter(Mandatory)][hashtable]$State
+        [Parameter(Mandatory)][hashtable]$State,
+        # The running configuration: its feed paths are re-resolved from the file when it changed.
+        [AllowNull()][object]$Config
     )
 
     $item = Get-Item -LiteralPath $Path -ErrorAction SilentlyContinue
@@ -737,14 +767,20 @@ function Invoke-AzlSonarInfrastructureCheck {
         return "[sonar] The master infrastructure file changed but cannot be read, so Sonar keeps the nodes it has: $($message -replace '\s+', ' ')"
     }
     $State.LastError = ''
+    $feedChanged = @()
+    if ($null -ne $Config) { $feedChanged = @(Update-AzlSonarFeedPath -Config $Config -Fresh $fresh) }
+    $feedNote = if ($feedChanged.Count -gt 0) { "Feed paths re-resolved from the file ($($feedChanged -join ', ')); Sonar follows the new files." } else { '' }
     $diff = Compare-AzlSonarNodeSet -Old $State.Nodes -New $fresh.nodes
-    if (-not $diff.Different) { return $null }
+    if (-not $diff.Different) {
+        if ($feedNote) { return "[sonar] The master infrastructure file changed. $feedNote" }
+        return $null
+    }
     $State.Nodes = @($fresh.nodes)
     $parts = @()
     if ($diff.Added.Count) { $parts += "added: $($diff.Added -join ', ')" }
     if ($diff.Removed.Count) { $parts += "removed: $($diff.Removed -join ', ')" }
     if ($diff.Changed.Count) { $parts += "new address: $($diff.Changed -join ', ')" }
-    return "[sonar] The master infrastructure file changed its node set ($($parts -join '; ')). Nodes now: $((@($fresh.nodes) | ForEach-Object { $_.name }) -join ', '). Restart Sonar to track the change."
+    return "[sonar] The master infrastructure file changed its node set ($($parts -join '; ')). Nodes now: $((@($fresh.nodes) | ForEach-Object { $_.name }) -join ', '). Restart Sonar to track the change.$(if ($feedNote) { " $feedNote" })"
 }
 
 function Invoke-AzlSonarInfrastructureWatchLoop {
@@ -767,7 +803,7 @@ function Invoke-AzlSonarInfrastructureWatchLoop {
         if ($Shared.Stop) { break }
         try {
             $before = $state.LastWrite
-            $notice = Invoke-AzlSonarInfrastructureCheck -Path $Path -State $state
+            $notice = Invoke-AzlSonarInfrastructureCheck -Path $Path -State $state -Config $Config
             if ($Shared.Contains('ConfigInfo')) {
                 # For the page's Details: when the file was last checked and re-read, and what the last change was.
                 $now = Format-AzlSonarDate ([datetime]::UtcNow)
