@@ -1615,9 +1615,9 @@
   // out as blocking: the gate could not check it, so it cannot pass. Every text is shown as text; the source becomes a link
   // only when it is an https URL on a known documentation host.
 
-  var VF_STATUS_ORDER = ['Failed', 'Skipped', 'Running', 'Warning', 'Fixed', 'Passed', 'NotApplicable'];
-  var VF_STATUS_KIND = { Failed: 'err', Skipped: 'skip', Running: 'run', Warning: 'warn', Fixed: 'ok', Passed: 'ok', NotApplicable: 'idle' };
-  var VF_STATUS_TEXT = { Failed: 'Failed', Skipped: 'Skipped', Running: 'Running', Warning: 'Warning', Fixed: 'Fixed', Passed: 'Passed', NotApplicable: 'Not applicable' };
+  var VF_STATUS_ORDER = ['Failed', 'Skipped', 'Running', 'Planned', 'Warning', 'Fixed', 'Passed', 'NotApplicable'];
+  var VF_STATUS_KIND = { Failed: 'err', Skipped: 'skip', Running: 'run', Planned: 'idle', Warning: 'warn', Fixed: 'ok', Passed: 'ok', NotApplicable: 'idle' };
+  var VF_STATUS_TEXT = { Failed: 'Failed', Skipped: 'Skipped', Running: 'Running', Planned: 'Planned', Warning: 'Warning', Fixed: 'Fixed', Passed: 'Passed', NotApplicable: 'Not applicable' };
   var VF_VERDICT = { pass: { text: 'Pass', kind: 'ok' }, fail: { text: 'Fail', kind: 'err' }, running: { text: 'Running', kind: 'run' }, expired: { text: 'Expired', kind: 'err' }, otherfile: { text: 'Not for this file', kind: 'err' }, notstarted: { text: 'Waiting', kind: 'idle' } };
   var VF_TREE_STATUS = { Failed: 'error', Skipped: 'skipped', Running: 'running', Warning: 'success', Fixed: 'success', Passed: 'success', NotApplicable: 'notstarted', Planned: 'notstarted' };
 
@@ -1640,6 +1640,15 @@
   function vfPlanOf(vf) { var p = isObj(vf) && isObj(vf.plan) ? vf.plan : null; return p && p.hasData === true ? p : null; }
   function vfPlanAlone(vf) { return !vfHasData(vf) && vfPlanOf(vf) !== null; }
   function vfPlanText(p) {
+  // The gate lists its planned checks first: when any row was ever Planned, the total is the planned count and "done" counts the rows
+  // with a result. Without a plan the total is what has arrived so far.
+  function vfPlannedList(vf) { return isObj(vf) && (Number(vf.declaredTotal) > 0 || vfCount(vf, 'Planned') > 0 || arr(vf.categories).some(function (c) { return arr(c.checks).some(function (k) { return isObj(k) && k.planned === true; }); })); }
+  function vfDone(vf) { return isObj(vf) && vf.done !== undefined ? Number(vf.done) || 0 : 0; }
+  function vfProgress(vf) {
+    var total = Number(vf.total) || 0;
+    return vfPlannedList(vf) ? vfDone(vf) + ' of ' + vfPlural(total, 'check') + ' done' : vfPlural(total, 'check') + ' so far';
+  }
+
     var applies = Number(p.applies) || 0, total = Number(p.total) || 0;
     return applies + ' of ' + total + ' check' + (total === 1 ? '' : 's') + (applies === 1 ? ' applies' : ' apply') + (Number(p.blocking) ? ' (' + Number(p.blocking) + ' blocking)' : '');
   }
@@ -1664,7 +1673,7 @@
       case 'pass': return 'Verification passed: ' + vfPlural(total, 'check') + (warn ? ', ' + vfPlural(warn, 'warning') : '') + (!isNaN(expires) ? '. Valid until ' + fmtDateTime(expires) : '') + '. Next: Validate';
       case 'expired': return 'The verification pass expired' + (!isNaN(expires) ? ' at ' + fmtDateTime(expires) : '') + '. Run the gate again before Validate';
       case 'otherfile': return 'This gate result is not for this infrastructure file (it saw another SHA-256): run the gate again on this file before Validate';
-      case 'running': return 'The gate is running: ' + vfPlural(total, 'check') + ' so far' + (vfCount(vf, 'Failed') ? ', ' + vfCount(vf, 'Failed') + ' failed' : '');
+      case 'running': return 'The gate is running: ' + vfProgress(vf) + (vfCount(vf, 'Failed') ? ', ' + vfCount(vf, 'Failed') + ' failed' : '');
       case 'fail':
         return 'Verification failed: ' + (blockers ? vfPlural(blockers, 'check') + ' block' + (blockers === 1 ? 's' : '') + ' the cluster deployment' : vfPlural(vfCount(vf, 'Failed'), 'check') + ' failed') +
           (skipped ? ' (' + skipped + ' skipped: a skipped check blocks the gate)' : '') + (first ? '. First: ' + str(first.title) + (str(first.node) ? ' on ' + str(first.node) : '') : '');
@@ -1683,7 +1692,7 @@
     if (st === 'pass') return { status: 'ok', line: 'Pass · ' + vfPlural(total, 'check'), tip: tip };
     if (st === 'expired') return { status: 'err', line: 'Pass expired', tip: tip };
     if (st === 'otherfile') return { status: 'err', line: 'Not for this file', tip: tip };
-    if (st === 'running') return { status: 'run', line: 'Running · ' + total + ' so far', tip: tip };
+    if (st === 'running') return { status: 'run', line: 'Running · ' + (vfPlannedList(vf) ? vfDone(vf) + ' of ' + total : total + ' so far'), tip: tip };
     if (st === 'fail') return { status: 'err', line: 'Fail · ' + (blockers ? blockers + ' blocking' : vfCount(vf, 'Failed') + ' failed') + (skipped ? ' (' + skipped + ' skipped)' : ''), tip: tip };
     return { status: 'idle', line: '', tip: tip };
   }
@@ -3931,7 +3940,7 @@
     if (v.blocks && !skipped) meta.appendChild(chipEl('err', 'Blocks the gate', 'The cluster deployment does not start until this check passes.'));
     if (v.node) meta.appendChild(el('span', { class: 'arm-node', title: 'The machine this check ran on', text: v.node }));
     if (v.message) meta.appendChild(el('span', { class: 'prov-msg vf-msg', text: v.message }));
-    if (v.remedy && ['Passed', 'Fixed', 'NotApplicable'].indexOf(v.status) < 0) meta.appendChild(el('span', { class: 'prov-msg vf-remedy', text: 'Fix: ' + v.remedy }));
+    if (v.remedy && ['Passed', 'Fixed', 'NotApplicable', 'Planned'].indexOf(v.status) < 0) meta.appendChild(el('span', { class: 'prov-msg vf-remedy', text: 'Fix: ' + v.remedy }));
     if (v.source) {
       var href = safeLink(v.sourceUrl || v.source), src = el('span', { class: 'prov-msg vf-source' }, ['Source: ']);
       if (href) src.appendChild(el('a', { href: href, target: '_blank', rel: 'noopener noreferrer', text: href.replace(/^https:\/\//i, '').replace(/\/$/, '') }));

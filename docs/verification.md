@@ -16,6 +16,7 @@ Sonar follows the events file and shows it as the **Verification** tile and mode
 - **The tile.** *Pass · 12 checks* (green), *Fail · 2 blocking (1 skipped)* (red), *Running · 5 so far* (blue), *Pass expired* (red). Grey when there is nothing to show; its hover text says how to get the data.
 - **The verdict banner.** *Verdict: Pass*, *Fail*, *Running* or *Expired* above the checks. For a Fail it lists the checks that block, first; a Pass whose `expiresUtc` has passed is *Expired* and Validate must wait for a new run of the gate.
 - **The counts.** The number of checks per status, failed first: Failed, Skipped, Warning, Passed, Fixed, Not applicable, Running. When the gate's own `counts` differ from the checks Sonar read, the summary says so (a line may be missing from the file).
+- **The planned checks, from the first event.** When the gate writes its checks as `Planned` first (below), the whole list is on the page from the first event, grouped by category, and each row changes as its result arrives: *Planned*, *Running*, *Passed*, *Warning*, or *Failed* / *Skipped* (blocking). The total is the **planned** count, not the number received so far: the tile reads *Running · 12 of 91* and the summary *12 of 91 checks done*. A page opened mid-run builds the same list from the whole file, so it looks the same as one that watched from the start.
 - **The checks, by category.** Azure, Identity, Nodes, Network, Storage, Readiness; inside a category the failed checks come first. Each check shows its status, the machine it ran on, what was found (`message`), what to do (`remedy`) and the `source` of the rule. A source that is an `https` link to a documentation site (learn.microsoft.com, azurelocal.cloud, github.com) is a link; anything else is shown as text.
 - **Skipped is its own state.** A **Skipped** check is not *Not applicable*. It means the gate could not check it, so it cannot pass: it is marked *Skipped: blocks the gate*, counted apart, and keeps the verdict at Fail. A *Not applicable* check is grey and does not block.
 - **The log pane.** Each event is a line tagged `[verify]` (file `verification-events`) with the event's own time. A Failed check is an error line; Skipped and Warning are warning lines.
@@ -109,10 +110,21 @@ One JSON object per line (JSON Lines), schema 1. Sonar reads the fields it knows
 | `checkId` | Check | Stable id of the check. With `node` it names the row. |
 | `category` | Check | `azure`, `identity`, `nodes`, `network`, `storage` or `readiness`. |
 | `title`, `message`, `remedy`, `source` | Check | What it checks, what was found, what to do, where the rule comes from. Masked again by Sonar. |
-| `status` | Check | `Passed`, `Failed`, `Warning`, `Skipped`, `NotApplicable`, `Fixed` or `Running`. |
+| `status` | Check | `Planned`, `Running`, `Passed`, `Failed`, `Warning`, `Skipped`, `NotApplicable` or `Fixed`. |
+| `planned` | RunStarted | Optional: how many checks the run will make. Sonar uses it as the total while fewer rows have been read. |
 | `node` | Check | The machine; empty for a check of the whole environment. |
 | `blocking` | Check | Whether a failure stops the cluster deployment. A Skipped check blocks whatever this says. |
 | `verdict`, `counts`, `fileHash`, `expiresUtc` | RunCompleted | `Pass` or `Fail`; the checks by status; the hash of the infrastructure file the verdict is for; when the verdict stops being valid. |
+
+### The planned-checks event
+
+At the start of a run the gate writes one `Check` line per planned check (`checkId`, `category`, `title`, `node`, `status` `Planned`), before the first check runs; the line of the same `checkId` and `node` with a higher `seq` (or, with no `seq`, the later line) replaces the row as the result arrives. A result line may leave out `title` and `category`: the planned ones are kept. A `Planned` check never blocks while the run is open; a run that completes with checks still `Planned` shows them with a note (*some planned checks never ran*), and a blocking one blocks. The writer side belongs to the toolkit; a gate that does not write `Planned` lines still works: the list is then the checks received so far, as before.
+
+```json
+{"schema":1,"runId":"r1","seq":1,"ts":"2026-11-08T12:00:00Z","type":"RunStarted","planned":91}
+{"schema":1,"runId":"r1","seq":2,"ts":"2026-11-08T12:00:00Z","type":"Check","checkId":"nodes.reachable","category":"nodes","title":"Node is reachable","status":"Planned","node":"node-01"}
+{"schema":1,"runId":"r1","seq":40,"ts":"2026-11-08T12:00:09Z","type":"Check","checkId":"nodes.reachable","status":"Passed","node":"node-01","message":"Answered."}
+```
 
 ## What Sonar does not do
 

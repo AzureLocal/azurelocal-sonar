@@ -2230,6 +2230,24 @@ function vfState(status, extra) {
     osConfiguration: { configured: true, status: 'success', state: 'converged', ready: true, nodesTotal: 3, nodesConverged: 3, nodes: [{ name: 'iic-azl-n01', status: 'success' }], run: { started: '2026-11-08T11:00:00.000Z' } }, verification: v };
 }
 
+test('Verification: a run that planned its checks first shows the planned total and what is done; planned rows stay in the tree', function () {
+  var pl1 = vfCheck('azure.providers', 'azure', 'Planned', { blocks: false });
+  var pl2 = vfCheck('nodes.reachable', 'nodes', 'Planned', { node: 'node-01', blocks: false });
+  var done = vfCheck('identity.ad-prepared', 'identity', 'Passed', { blocks: false });
+  pl1.planned = true; pl2.planned = true; done.planned = true;
+  var st = vfState('running', { total: 3, done: 1, counts: { Planned: 2, Passed: 1 }, blockers: 0, skippedBlocking: 0, attention: [],
+    categories: [
+      { id: 'azure', name: 'Azure', status: 'Planned', blocks: false, counts: { Planned: 1 }, checks: [pl1] },
+      { id: 'identity', name: 'Identity', status: 'Passed', blocks: false, counts: { Passed: 1 }, checks: [done] },
+      { id: 'nodes', name: 'Nodes', status: 'Planned', blocks: false, counts: { Planned: 1 }, checks: [pl2] }] });
+  eq(m.vfTile(st).line, 'Running \u00b7 1 of 3');
+  eq(/1 of 3 checks done/.test(m.vfHeadline(m.vfOf(st))), true);
+  var tree = m.vfTreeOf(st);
+  eq(tree.length, 3);
+  eq(tree[0].children[0].status, 'notstarted'); eq(tree[0].children[0].vf.status, 'Planned');
+  eq(tree[0].description, '1 planned');
+});
+
 test('Verification tile: between OS configuration and Validate; grey with the way to set it when nothing is followed', function () {
   eq(m.MODE_IDS.slice(2, 5), ['osconfig', 'verify', 'validate']);
   eq(m.modeName('verify', 'simplified'), 'Verification');

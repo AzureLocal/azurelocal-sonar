@@ -5,8 +5,12 @@ Set-StrictMode -Version Latest
 # report.json and summary.md (default <environment data>/arm-report/verification/live). Sonar follows the events file
 # (local, read-only). One object per line:
 #   { schema 1, runId, seq, ts (UTC ISO), type RunStarted|Check|RunCompleted, checkId, category azure|identity|nodes|network|
-#     storage|readiness, title, status Passed|Failed|Warning|Skipped|NotApplicable|Fixed|Running, node, message, remedy,
+#     storage|readiness, title, status Planned|Running|Passed|Failed|Warning|Skipped|NotApplicable|Fixed, node, message, remedy,
 #     source, blocking (bool) }
+# The gate writes its PLANNED checks first (one Check per id and node with status Planned: id, category, title, node), so the
+# whole list is known from the first event; each row then changes as its result arrives (the higher seq, or the later line when
+# there is no seq, wins). RunStarted may carry planned (the number of checks the run will make). The total shown is the planned
+# count, never the count received so far.
 # RunCompleted adds verdict Pass|Fail, counts { status: count }, fileHash and expiresUtc.
 #
 # The file can hold more than one run (and the gate may replace it for a new run), so the reader follows the LATEST run only:
@@ -37,10 +41,11 @@ $script:AzlSonarVerifyStatus = [ordered]@{
     failed        = @{ Name = 'Failed'; Rank = 0 }
     skipped       = @{ Name = 'Skipped'; Rank = 1 }
     running       = @{ Name = 'Running'; Rank = 2 }
-    warning       = @{ Name = 'Warning'; Rank = 3 }
-    fixed         = @{ Name = 'Fixed'; Rank = 4 }
-    passed        = @{ Name = 'Passed'; Rank = 5 }
-    notapplicable = @{ Name = 'NotApplicable'; Rank = 6 }
+    planned       = @{ Name = 'Planned'; Rank = 3 }
+    warning       = @{ Name = 'Warning'; Rank = 4 }
+    fixed         = @{ Name = 'Fixed'; Rank = 5 }
+    passed        = @{ Name = 'Passed'; Rank = 6 }
+    notapplicable = @{ Name = 'NotApplicable'; Rank = 7 }
 }
 $script:AzlSonarVerifyCategory = [ordered]@{
     azure     = 'Azure'
@@ -130,6 +135,13 @@ function ConvertFrom-AzlSonarVerificationLine {
     $expiresRaw = & $get 'expiresUtc' ''
     $expires = ConvertTo-AzlSonarUtcDate $expiresRaw
     $expiresText = if ($null -ne $expires) { $expires.ToString("yyyy-MM-dd'T'HH:mm:ss.fffffff'Z'", [cultureinfo]::InvariantCulture) } else { ([string]$expiresRaw).Trim() }
+    # RunStarted may declare how many checks the run will make; 0 when it does not say.
+    $plannedCount = 0
+    $plannedRaw = & $get 'planned' $null
+    if ($null -ne $plannedRaw) {
+        $pn = [int]0
+        if ([int]::TryParse(([string]$plannedRaw).Trim(), [System.Globalization.NumberStyles]::Integer, [cultureinfo]::InvariantCulture, [ref]$pn) -and $pn -gt 0) { $plannedCount = $pn }
+    }
     $verdictRaw = ([string](& $get 'verdict' '')).Trim()
     $verdict = switch ($verdictRaw.ToLowerInvariant()) { 'pass' { 'Pass' } 'fail' { 'Fail' } default { $verdictRaw } }
 
@@ -150,6 +162,7 @@ function ConvertFrom-AzlSonarVerificationLine {
         source     = [string](& $get 'source' '')
         blocking   = $blocking
         verdict    = $verdict
+        planned    = $plannedCount
         counts     = $counts
         fileHash   = [string](& $get 'fileHash' '')
         expiresUtc = $expiresText
@@ -271,7 +284,7 @@ function New-AzlSonarVerifyRun {
     return @{
         RunId = [string]$Evt.runId; Runs = [string[]]@($Runs); Stale = $Stale; Events = 0
         Started = [string]$Evt.timestamp; StartedAt = $Evt.when; LastEventAt = [string]$Evt.timestamp; Schema = [int]$Evt.schema
-        Seq = $null; Checks = @{}; Order = [string[]]@()
+        Seq = $null; Checks = @{}; Order = [string[]]@(); Planned = 0
         Completed = $null; Verdict = ''; Counts = $null; FileHash = ''; ExpiresUtc = ''; Expires = $null
     }
 }
@@ -327,6 +340,7 @@ function Add-AzlSonarVerificationEvent {
         'RunStarted' {
             if ($e.timestamp) { $new['Started'] = $e.timestamp; $new['StartedAt'] = $e.when }
             $new['Schema'] = [int]$e.schema
+            if ([int]$e.planned -gt 0) { $new['Planned'] = [int]$e.planned }
         }
         'Check' {
             $checkKey = ($e.checkId + '|' + $e.node).ToLowerInvariant()
@@ -341,6 +355,11 @@ function Add-AzlSonarVerificationEvent {
             $checks[$checkKey] = @{
                 CheckId = $e.checkId; Category = $e.category; Title = $e.title; Status = $e.status; Node = $e.node; Message = $e.message
                 Remedy = $e.remedy; Source = $e.source; Blocking = [bool]$e.blocking; Seq = $e.seq; At = $e.timestamp
+                WasPlanned = [bool]($e.status -eq 'Planned' -or ($null -ne $held -and $held['WasPlanned']))
+            }
+            # A result line that leaves out what the planned line said (title, category) keeps the planned text.
+            if ($null -ne $held) {
+                foreach ($f in 'Title', 'Category', 'Source') { if (-not [string]$checks[$checkKey][$f] -and [string]$held[$f]) { $checks[$checkKey][$f] = $held[$f] } }
             }
             $new['Checks'] = $checks
             if ($null -eq $held) { $new['Order'] = [string[]]@(@($new['Order']) + $checkKey) }
@@ -480,7 +499,7 @@ function Get-AzlSonarVerificationRank {
     param([string]$Status)
     $k = $Status.ToLowerInvariant() -replace '[\s_-]', ''
     if ($script:AzlSonarVerifyStatus.Contains($k)) { return [int]$script:AzlSonarVerifyStatus[$k].Rank }
-    return 3
+    return 4
 }
 
 function Get-AzlSonarVerificationCheck {
@@ -501,6 +520,7 @@ function Get-AzlSonarVerificationCheck {
         'Skipped' { $true }
         'Failed' { [bool]$Check.Blocking }
         'Running' { [bool]($RunComplete -and $Check.Blocking) }
+        'Planned' { [bool]($RunComplete -and $Check.Blocking) }
         default { $false }
     }
     $source = Protect-AzlSonarText -Text ([string]$Check.Source)
@@ -515,6 +535,7 @@ function Get-AzlSonarVerificationCheck {
         title     = $(if ($title) { $title } else { [string]$Check.CheckId })
         category  = [string]$Check.Category
         status    = $status
+        planned   = [bool]($Check.ContainsKey('WasPlanned') -and $Check.WasPlanned)
         node      = [string]$Check.Node
         message   = Protect-AzlSonarText -Text ([string]$Check.Message)
         remedy    = Protect-AzlSonarText -Text ([string]$Check.Remedy)
@@ -577,6 +598,11 @@ function Get-AzlSonarVerificationState {
     $counts = [ordered]@{}
     foreach ($def in $script:AzlSonarVerifyStatus.Values) { $counts[[string]$def.Name] = 0 }
     foreach ($c in $checks) { if (-not $counts.Contains($c.status)) { $counts[$c.status] = 0 }; $counts[$c.status] = [int]$counts[$c.status] + 1 }
+    # The total is the planned count: every planned row is listed from the first event, so it is the number of rows, and a count
+    # the run announced (RunStarted planned) counts too when it is larger (rows not read yet). Done: rows with a result.
+    $declared = if ($hasData) { [int]$run['Planned'] } else { 0 }
+    $plannedTotal = [int][math]::Max($checks.Count, $declared)
+    $doneCount = @($checks | Where-Object { $_.status -notin 'Planned', 'Running' }).Count
     $blockers = @($checks | Where-Object { $_.blocks })
     $skippedBlocking = @($blockers | Where-Object { $_.status -eq 'Skipped' }).Count
 
@@ -617,6 +643,7 @@ function Get-AzlSonarVerificationState {
         else { $status = 'fail'; $warnings.Add("The gate wrote no usable verdict ('$verdict'); the run is shown as Fail.") }
         if ($status -eq 'fail' -and $null -ne $run['Expires'] -and $null -eq $expiresIn) { $expiresIn = [math]::Floor(($run['Expires'] - $Now).TotalSeconds) }
         if ($complete -and @($checks | Where-Object { $_.status -eq 'Running' }).Count -gt 0) { $warnings.Add('The run is complete but some checks never finished (still Running).') }
+        if ($complete -and @($checks | Where-Object { $_.status -eq 'Planned' }).Count -gt 0) { $warnings.Add('The run is complete but some planned checks never ran (still Planned).') }
         if ([int]$run['Stale'] -gt 0) { $warnings.Add("Ignored $([int]$run['Stale']) line(s) of an older run.") }
         if ([int]$run['Schema'] -gt 1) { $warnings.Add("The file uses schema $([int]$run['Schema']); Sonar reads the fields it knows.") }
     }
@@ -683,7 +710,10 @@ function Get-AzlSonarVerificationState {
             expiresInSeconds = $expiresIn
         }
         counts          = $counts
-        total           = $checks.Count
+        total           = $plannedTotal
+        received        = $checks.Count
+        declaredTotal   = $declared
+        done            = $doneCount
         reportedCounts  = $(if ($reported.Count -gt 0) { $reported } else { $null })
         countsMismatch  = [bool]$mismatch
         blockers        = $blockers.Count

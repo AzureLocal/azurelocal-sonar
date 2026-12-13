@@ -826,6 +826,7 @@ body.modal-open { overflow: hidden; }
 .row[data-vf="Skipped"] .step-name .sn { color: var(--warn); font-weight: 700; }
 .row[data-vf="Failed"] .step-name .sn { color: var(--err); font-weight: 600; }
 .row[data-vf="NotApplicable"] .step-name .sn { color: var(--muted); }
+.row[data-vf="Planned"] .step-name .sn { color: var(--muted); }
 .vf-meta .vf-msg { flex-basis: 100%; }
 .vf-meta .vf-remedy { color: var(--text); font-weight: 600; }
 .vf-meta .vf-source { color: var(--muted); }

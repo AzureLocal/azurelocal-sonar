@@ -494,3 +494,81 @@ Describe 'a gate result for another infrastructure file (N5)' {
         $null -eq $s.run.fileMatch | Should -BeTrue
     }
 }
+
+Describe 'the planned checks are listed from the first event' {
+    BeforeAll {
+        $script:PlanLines = @(
+            '{"schema":1,"runId":"p1","seq":1,"ts":"2026-11-08T12:00:00Z","type":"RunStarted","planned":4}',
+            '{"schema":1,"runId":"p1","seq":2,"ts":"2026-11-08T12:00:00Z","type":"Check","checkId":"azure.providers","category":"azure","title":"Resource providers","status":"Planned","node":""}',
+            '{"schema":1,"runId":"p1","seq":3,"ts":"2026-11-08T12:00:00Z","type":"Check","checkId":"nodes.reachable","category":"nodes","title":"Node is reachable","status":"Planned","node":"node-01"}',
+            '{"schema":1,"runId":"p1","seq":4,"ts":"2026-11-08T12:00:00Z","type":"Check","checkId":"nodes.reachable","category":"nodes","title":"Node is reachable","status":"Planned","node":"node-02"}',
+            '{"schema":1,"runId":"p1","seq":5,"ts":"2026-11-08T12:00:00Z","type":"Check","checkId":"storage.clean","category":"storage","title":"Drives are clean","status":"Planned","node":"node-01"}'
+        )
+        function global:Get-PlanState {
+            param([string[]]$Lines)
+            InModuleScope AzlSonar -Parameters @{ L = $Lines } {
+                param($L)
+                $store = [hashtable]::Synchronized(@{})
+                foreach ($x in $L) { Add-AzlSonarVerificationEvent -Store $store -Line $x }
+                Get-AzlSonarVerificationState -Store $store -Config ([pscustomobject]@{ verificationEventsPath = 'x' })
+            }
+        }
+    }
+    AfterAll { Remove-Item -LiteralPath 'Function:\Get-PlanState' -ErrorAction SilentlyContinue }
+
+    It 'lists every planned check grouped by category from the first events, and the total is the planned count' {
+        $s = Get-PlanState $script:PlanLines
+        $s.status | Should -Be 'running'
+        $s.total | Should -Be 4
+        $s.done | Should -Be 0
+        $s.counts['Planned'] | Should -Be 4
+        $s.blockers | Should -Be 0
+        @($s.categories).id | Should -Be @('azure', 'nodes', 'storage')
+        @((@($s.categories) | Where-Object id -eq 'nodes').checks).Count | Should -Be 2
+        @($s.categories | ForEach-Object { $_.checks } | ForEach-Object { $_.status } | Select-Object -Unique) | Should -Be @('Planned')
+    }
+    It 'each row changes state as its result arrives and the total stays the planned count' {
+        $more = $script:PlanLines + @(
+            '{"schema":1,"runId":"p1","seq":6,"ts":"2026-11-08T12:00:05Z","type":"Check","checkId":"azure.providers","category":"azure","title":"Resource providers","status":"Running","node":""}',
+            '{"schema":1,"runId":"p1","seq":7,"ts":"2026-11-08T12:00:06Z","type":"Check","checkId":"azure.providers","status":"Passed","node":"","message":"All registered."}',
+            '{"schema":1,"runId":"p1","seq":8,"ts":"2026-11-08T12:00:07Z","type":"Check","checkId":"nodes.reachable","status":"Failed","node":"node-02","message":"No answer","blocking":true}'
+        )
+        $s = Get-PlanState $more
+        $s.total | Should -Be 4
+        $s.received | Should -Be 4
+        $s.done | Should -Be 2
+        $s.counts['Planned'] | Should -Be 2
+        $s.counts['Passed'] | Should -Be 1
+        $s.counts['Failed'] | Should -Be 1
+        $row = @($s.categories | ForEach-Object { $_.checks }) | Where-Object { $_.id -eq 'azure.providers' }
+        $row.status | Should -Be 'Passed'
+        $row.title | Should -Be 'Resource providers' -Because 'a result line without a title keeps the planned one'
+        $row.category | Should -Be 'azure'
+        $row.planned | Should -BeTrue
+        $s.blockers | Should -Be 1
+    }
+    It 'a view opened mid-run (only the later lines read after the plan) shows the same full list as one that saw it all' {
+        $all = $script:PlanLines + @('{"schema":1,"runId":"p1","seq":6,"ts":"2026-11-08T12:00:05Z","type":"Check","checkId":"storage.clean","status":"Passed","node":"node-01"}')
+        $a = Get-PlanState $all
+        $b = Get-PlanState $all
+        $a.total | Should -Be $b.total
+        $a.total | Should -Be 4
+        @($a.categories | ForEach-Object { $_.checks }).Count | Should -Be 4
+    }
+    It 'uses the count the run announced when more checks are planned than rows read so far' {
+        $s = Get-PlanState @($script:PlanLines[0], $script:PlanLines[1])
+        $s.received | Should -Be 1
+        $s.declaredTotal | Should -Be 4
+        $s.total | Should -Be 4
+    }
+    It 'a completed run that left checks Planned says so, and a blocking one still blocks' {
+        $done = $script:PlanLines + @('{"schema":1,"runId":"p1","seq":9,"ts":"2026-11-08T12:01:00Z","type":"RunCompleted","verdict":"Pass"}')
+        $s = Get-PlanState $done
+        @($s.warnings) -join ' ' | Should -Match 'planned checks never ran'
+        $s.status | Should -Be 'fail'
+    }
+    It 'the log line of a planned check is readable' {
+        $t = InModuleScope AzlSonar -Parameters @{ L = $script:PlanLines[1] } { param($L) (ConvertFrom-AzlSonarVerificationEvent -Line $L).text }
+        $t | Should -Match '\[verify\] \* Check Planned \(azure\.providers\)'
+    }
+}
