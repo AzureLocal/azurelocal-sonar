@@ -62,6 +62,17 @@
     Never discover by itself: with no config, print the ways to configure Sonar instead.
 .PARAMETER Cluster
     Discovery: follow this cluster (by name) and do not ask which. Not with -ConfigPath or -InfrastructureFile (a config file wins).
+.PARAMETER ResourceGroup
+    Discovery: look in this resource group. When no cluster resource exists yet, the Arc machines of the group are the nodes
+    (found from the nodes alone; read-only). Without it and without a cluster resource, Arc machines that report an Azure Local
+    operating system are found in each subscription and grouped by resource group.
+.PARAMETER SubscriptionId
+    Discovery: look in this subscription only (default: every subscription the Az context lists).
+.PARAMETER EventsPath
+    Discovery: folders (or event files) to look in for the ZTP event file (ztp-events.jsonl), the pre-cluster verification file and
+    the toolkit's event files. Overrides the default places and the AZLSONAR_EVENTS_PATH environment variable. By default Sonar
+    looks in the ZTP data folder (ProgramData\AzureLocalZtp), the toolkit's folder (ProgramData\AzureLocalToolkit) and the current
+    folder, and follows the newest file it finds.
 .PARAMETER NodeAddress
     Discovery: name=address pairs that override the address Azure reports for a node, for example -NodeAddress node01=192.0.2.11.
     Without it a node's address is the IPv4 address Azure reports for it, else its host name.
@@ -158,6 +169,15 @@ param(
     [string]$Cluster,
 
     [Parameter(ParameterSetName = 'Live')]
+    [string]$ResourceGroup,
+
+    [Parameter(ParameterSetName = 'Live')]
+    [string]$SubscriptionId,
+
+    [Parameter(ParameterSetName = 'Live')]
+    [string[]]$EventsPath,
+
+    [Parameter(ParameterSetName = 'Live')]
     [string[]]$NodeAddress,
 
     [Parameter(ParameterSetName = 'Live')]
@@ -219,7 +239,7 @@ if ($PSCmdlet.ParameterSetName -eq 'Replay') {
 }
 else {
     if ($ConfigPath -and $InfrastructureFile) { throw 'Give -InfrastructureFile or -ConfigPath, not both.' }
-    if ($Discover -or $Cluster) {
+    if ($Discover -or $Cluster -or $ResourceGroup) {
         if ($ConfigPath -or $InfrastructureFile) { throw '-Discover and -Cluster find the deployment themselves: do not give -ConfigPath or -InfrastructureFile (a config file always wins).' }
         if ($Discover -and $NoDiscover) { throw 'Give -Discover or -NoDiscover, not both.' }
         $serverParameters.Discover = $true
@@ -241,6 +261,7 @@ else {
     if ($InfrastructureFile) { $serverParameters.InfrastructureFile = $InfrastructureFile }
     if ($NoDiscover) { $serverParameters.NoDiscover = $true }
     if ($PSBoundParameters.ContainsKey('Cluster')) { $serverParameters.Cluster = $Cluster }
+    foreach ($name in 'ResourceGroup', 'SubscriptionId', 'EventsPath') { if ($PSBoundParameters.ContainsKey($name)) { $serverParameters[$name] = (Get-Variable -Name $name -ValueOnly) } }
     if ($PSBoundParameters.ContainsKey('NodeAddress')) { $serverParameters.NodeAddress = $NodeAddress }
     if ($PSBoundParameters.ContainsKey('PollSeconds')) { $serverParameters.PollSeconds = $PollSeconds }
     if ($PSBoundParameters.ContainsKey('Monitor')) { $serverParameters.Monitor = $Monitor }

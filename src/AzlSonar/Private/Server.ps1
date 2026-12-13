@@ -1017,6 +1017,12 @@ function Start-AzlSonarServer {
         Never discover by itself: with no config, print the ways to configure Sonar instead.
     .PARAMETER Cluster
         Discovery: follow this cluster (by name) and do not ask which. Not with -ConfigPath or -InfrastructureFile.
+    .PARAMETER ResourceGroup
+        Discovery: look in this resource group. With no cluster resource there yet, its Arc machines are the nodes.
+    .PARAMETER SubscriptionId
+        Discovery: look in this subscription only (default: every subscription the Az context lists).
+    .PARAMETER EventsPath
+        Discovery: folders (or event files) to look in for the ZTP, verification and toolkit event files; overrides the default places and AZLSONAR_EVENTS_PATH.
     .PARAMETER NodeAddress
         Discovery: name=address pairs that override the address Azure reports for a node (for example node01=192.0.2.11).
     .EXAMPLE
@@ -1106,6 +1112,12 @@ function Start-AzlSonarServer {
         [Parameter(ParameterSetName = 'Live')]
         [string]$Cluster,
 
+        [string]$ResourceGroup,
+
+        [string]$SubscriptionId,
+
+        [string[]]$EventsPath,
+
         [Parameter(ParameterSetName = 'Live')]
         [string[]]$NodeAddress
     )
@@ -1130,9 +1142,9 @@ function Start-AzlSonarServer {
     }
     else {
         if ($ConfigPath -and $InfrastructureFile) { throw 'Give -ConfigPath or -InfrastructureFile, not both.' }
-        if (($Discover -or $Cluster) -and ($ConfigPath -or $InfrastructureFile)) { throw '-Discover and -Cluster find the deployment themselves: do not give -ConfigPath or -InfrastructureFile (a config file always wins).' }
+        if (($Discover -or $Cluster -or $ResourceGroup) -and ($ConfigPath -or $InfrastructureFile)) { throw '-Discover and -Cluster find the deployment themselves: do not give -ConfigPath or -InfrastructureFile (a config file always wins).' }
         if ($Discover -and $NoDiscover) { throw 'Give -Discover or -NoDiscover, not both.' }
-        $doDiscover = [bool]$Discover -or [bool]$Cluster
+        $doDiscover = [bool]$Discover -or [bool]$Cluster -or [bool]$ResourceGroup
         if (-not $ConfigPath -and -not $InfrastructureFile -and -not $doDiscover) {
             # No config: discover by itself when there is an Azure sign-in, unless -NoDiscover.
             if (-not $NoDiscover -and (Test-AzlSonarAzSignedIn)) { $doDiscover = $true }
@@ -1143,10 +1155,16 @@ function Start-AzlSonarServer {
         if ($doDiscover) {
             # Needs the Azure sign-in first: the deployment is found in Azure, read-only.
             Assert-AzlSonarAzContext
-            $found = Find-AzlSonarDeployment
+            $subscriptions = if ($SubscriptionId) { @($SubscriptionId) } else { @() }
+            $found = @(Find-AzlSonarDeployment -SubscriptionId $subscriptions | Where-Object { -not $ResourceGroup -or $_.ResourceGroup -ieq $ResourceGroup })
+            if ($found.Count -eq 0) {
+                # No cluster resource yet (or -ResourceGroup given): the nodes alone, from the Arc machines (GET only).
+                $nodeNames = @((ConvertFrom-AzlSonarNodeAddressPair -Pair $NodeAddress).Keys)
+                $found = @(Find-AzlSonarNodeOnlyDeployment -SubscriptionId $subscriptions -ResourceGroup $ResourceGroup -ClusterName $Cluster -NodeName $nodeNames)
+            }
             $selected = Select-AzlSonarDiscoveredDeployment -Deployment $found -ClusterName $Cluster -Ask:(Test-AzlSonarInteractiveSession)
             Write-Information -MessageData ("Found the deployment of cluster '{0}' in resource group '{1}' ({2})." -f $selected.ClusterName, $selected.ResourceGroup, $selected.StateText) -InformationAction Continue
-            $config = Read-AzlSonarConfig -Json (New-AzlSonarDiscoveredConfigJson -Deployment $selected -NodeAddress $NodeAddress) @readArguments
+            $config = Read-AzlSonarConfig -Json (New-AzlSonarDiscoveredConfigJson -Deployment $selected -NodeAddress $NodeAddress -EventsPath $EventsPath) @readArguments
         }
         else {
             $config = if ($InfrastructureFile) { Read-AzlSonarConfig -InfrastructureFile $InfrastructureFile @readArguments } else { Read-AzlSonarConfig -Path $ConfigPath @readArguments }

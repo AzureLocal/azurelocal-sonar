@@ -104,7 +104,7 @@ function Select-AzlSonarDiscoveredDeployment {
 
     $all = @($Deployment | Where-Object { $null -ne $_ })
     if ($all.Count -eq 0) {
-        throw 'No Azure Local cluster resource was found in the subscriptions this account can read. The cluster resource exists once the Arc registration and the cluster resource step are done; start Sonar again then, or use -InfrastructureFile or -ConfigPath.'
+        throw 'No Azure Local cluster resource was found in the subscriptions this account can read. The cluster resource exists once the Arc registration and the cluster resource step are done; start Sonar again then, or use -ResourceGroup (the Arc machines of that group are the nodes), -InfrastructureFile or -ConfigPath.'
     }
     if ($ClusterName) {
         $named = @($all | Where-Object { $_.ClusterName -ieq $ClusterName })
@@ -152,6 +152,135 @@ function ConvertFrom-AzlSonarNodeAddressPair {
     return $map
 }
 
+function Get-AzlSonarArcMachineAddress {
+    <#
+    .SYNOPSIS
+        The first usable IPv4 address an Arc machine (Microsoft.HybridCompute/machines) reports on its network interfaces, or ''. Pure.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([AllowNull()][object]$Machine)
+
+    $candidates = foreach ($nic in (ConvertTo-AzlSonarArray (Get-AzlSonarMember $Machine 'properties.networkProfile.networkInterfaces'))) {
+        foreach ($entry in (ConvertTo-AzlSonarArray (Get-AzlSonarMember $nic 'ipAddresses'))) { Get-AzlSonarMember $entry 'address' '' }
+    }
+    return (Get-AzlSonarPreferredAddress -Candidate @($candidates))
+}
+
+function Find-AzlSonarNodeOnlyDeployment {
+    <#
+    .SYNOPSIS
+        A deployment found from the Arc machines alone, for when no cluster resource exists yet. Read-only (GET only).
+    .DESCRIPTION
+        Before the cluster resource exists (machines are Arc-registered, Validate has not made the cluster) Azure lists only the Arc
+        machines. With -ResourceGroup, every Arc machine in that group (in -SubscriptionId, else each subscription the Az context
+        lists) is a node. Without it, the Arc machines of each subscription are listed and only the ones that report an Azure Local
+        or Azure Stack HCI operating system count; they are grouped by resource group. -NodeName (the names the caller knows, for
+        example the -NodeAddress keys) keeps only the groups that hold all of them. One result per resource group.
+        The cluster name is -ClusterName when given, else the resource group name as a stand-in (Azure has no cluster name yet).
+        Each result has NodesOnly = $true. The same shape as Find-AzlSonarDeployment.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject[]])]
+    param([string[]]$SubscriptionId, [string]$ResourceGroup, [string]$ClusterName, [string[]]$NodeName)
+
+    if (-not $SubscriptionId) {
+        $choice = Get-AzlSonarAzChoice
+        $SubscriptionId = @($choice.Subscriptions | ForEach-Object { $_.Id })
+        if ($SubscriptionId.Count -eq 0 -and $choice.SubscriptionId) { $SubscriptionId = @($choice.SubscriptionId) }
+    }
+    if (@($SubscriptionId).Count -eq 0) { throw 'No subscription is available in this Az context. Run Connect-AzAccount, and Set-AzContext if needed.' }
+    $found = [System.Collections.Generic.List[object]]::new()
+    foreach ($sub in $SubscriptionId) {
+        $escapedSub = [uri]::EscapeDataString($sub)
+        $path = if ($ResourceGroup) { '/subscriptions/{0}/resourceGroups/{1}/providers/Microsoft.HybridCompute/machines' -f $escapedSub, [uri]::EscapeDataString($ResourceGroup) } else { '/subscriptions/{0}/providers/Microsoft.HybridCompute/machines' -f $escapedSub }
+        $list = Invoke-AzlSonarArmGet -Path ($path + '?api-version=' + $script:AzlSonarArcApiVersion)
+        if ($list.StatusCode -ge 400) { Write-Warning "Could not list Arc machines in a subscription ($($list.ErrorMessage)); skipped."; continue }
+        $groups = [ordered]@{}
+        foreach ($machine in (ConvertTo-AzlSonarArray (Get-AzlSonarMember $list.Body 'value'))) {
+            $name = [string](Get-AzlSonarMember $machine 'name' '')
+            if (-not $name -or $name -match '[/\\?#\s]') { continue }
+            $id = [string](Get-AzlSonarMember $machine 'id' '')
+            $rg = if ($id -match '/resourceGroups/(?<rg>[^/?#\s]+)/') { $Matches['rg'] } else { $ResourceGroup }
+            if (-not $rg) { continue }
+            if (-not $ResourceGroup) {
+                $os = '{0} {1}' -f (Get-AzlSonarMember $machine 'properties.osSku' ''), (Get-AzlSonarMember $machine 'properties.osName' '')
+                if ($os -notmatch 'Azure Stack HCI|Azure Local|AzureStackHCI') { continue }
+            }
+            if (-not $groups.Contains($rg)) { $groups[$rg] = [System.Collections.Generic.List[object]]::new() }
+            $groups[$rg].Add($machine)
+        }
+        foreach ($rg in $groups.Keys) {
+            $nodes = @($groups[$rg] | ForEach-Object { [string](Get-AzlSonarMember $_ 'name' '') } | Sort-Object -Unique)
+            if (@($NodeName | Where-Object { $_ -and $_ -notin $nodes }).Count -gt 0) { continue }
+            $addresses = [System.Collections.Generic.Dictionary[string, string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+            foreach ($machine in $groups[$rg]) {
+                $ip = Get-AzlSonarArcMachineAddress -Machine $machine
+                if ($ip) { $addresses[[string](Get-AzlSonarMember $machine 'name' '')] = $ip }
+            }
+            $found.Add([pscustomobject]@{
+                    SubscriptionId = $sub.ToLowerInvariant()
+                    ResourceGroup  = $rg
+                    ClusterName    = $(if ($ClusterName) { $ClusterName } else { $rg })
+                    State          = ''
+                    StateText      = 'Arc machines only: no cluster resource yet'
+                    Active         = $false
+                    Modified       = ''
+                    Nodes          = $nodes
+                    Addresses      = $addresses
+                    NodesOnly      = $true
+                })
+        }
+    }
+    return $found.ToArray()
+}
+
+function Resolve-AzlSonarDefaultEventFile {
+    <#
+    .SYNOPSIS
+        Finds an event file a ZTP or toolkit run wrote, with no path given: the newest match in the search folders, or ''.
+    .DESCRIPTION
+        -Name is the file name (ztp-events.jsonl, precluster-verification-events.jsonl, os-configuration-events.jsonl,
+        arm-deployment-events.jsonl, update-events.jsonl). -EventsPath overrides the search: folders (or files), each checked
+        directly and one level down. Without it the AZLSONAR_EVENTS_PATH environment variable (folders separated like PATH) is
+        used, else the default folders: azurelocal-ztp's data folder (<ProgramData>\AzureLocalZtp, whose site folders hold
+        evidence\ztp-events.jsonl and arm-report\verification\live\...), the toolkit's folder (<ProgramData>\AzureLocalToolkit,
+        whose cluster folders hold events\...) and the current folder. Folders that do not exist are skipped. The newest file by
+        last write time wins; a file named by -EventsPath itself is used when its name matches.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)][string]$Name, [string[]]$EventsPath)
+
+    $roots = @($EventsPath | Where-Object { $_ -and $_.Trim() })
+    if ($roots.Count -eq 0 -and $env:AZLSONAR_EVENTS_PATH) { $roots = @($env:AZLSONAR_EVENTS_PATH.Split([System.IO.Path]::PathSeparator) | Where-Object { $_.Trim() }) }
+    if ($roots.Count -eq 0) {
+        $data = if ($IsWindows -and $env:ProgramData) { $env:ProgramData } else { [System.IO.Path]::GetTempPath() }
+        $roots = @((Join-Path -Path $data -ChildPath 'AzureLocalZtp'), (Join-Path -Path $data -ChildPath 'AzureLocalToolkit'), (Get-Location).ProviderPath)
+    }
+    $hits = [System.Collections.Generic.List[System.IO.FileInfo]]::new()
+    $subFolders = @('', 'evidence', 'events', (Join-Path -Path (Join-Path -Path 'arm-report' -ChildPath 'verification') -ChildPath 'live'))
+    foreach ($root in $roots) {
+        $expanded = [Environment]::ExpandEnvironmentVariables($root.Trim())
+        if (Test-Path -LiteralPath $expanded -PathType Leaf) {
+            if ((Split-Path -Leaf $expanded) -ieq $Name) { $hits.Add((Get-Item -LiteralPath $expanded)) }
+            continue
+        }
+        if (-not (Test-Path -LiteralPath $expanded -PathType Container)) { continue }
+        $levels = [System.Collections.Generic.List[string]]::new()
+        $levels.Add($expanded)
+        foreach ($child in @(Get-ChildItem -LiteralPath $expanded -Directory -ErrorAction SilentlyContinue | Select-Object -First 200)) { $levels.Add($child.FullName) }
+        foreach ($level in $levels) {
+            foreach ($sub in $subFolders) {
+                $candidate = if ($sub) { Join-Path -Path (Join-Path -Path $level -ChildPath $sub) -ChildPath $Name } else { Join-Path -Path $level -ChildPath $Name }
+                if (Test-Path -LiteralPath $candidate -PathType Leaf) { $hits.Add((Get-Item -LiteralPath $candidate)) }
+            }
+        }
+    }
+    if ($hits.Count -eq 0) { return '' }
+    return ($hits | Sort-Object -Property LastWriteTimeUtc -Descending | Select-Object -First 1).FullName
+}
+
 function New-AzlSonarDiscoveredConfigJson {
     <#
     .SYNOPSIS
@@ -159,12 +288,12 @@ function New-AzlSonarDiscoveredConfigJson {
     .DESCRIPTION
         Route auto, identity model LocalIdentity, no log account stored (credential.source parameter: the log tailer uses the
         -Credential given or the current Windows identity, and never prompts). A node's address is -NodeAddress, else the IPv4 address Azure reports, else its host name. The toolkit's
-        default events folder supplies the event-file paths. Nothing here is a secret.
+        default events folder supplies the event-file paths, and an event file a ZTP or toolkit run already wrote (Resolve-AzlSonarDefaultEventFile, overridable with -EventsPath) wins. Nothing here is a secret.
     #>
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Returns JSON text only; changes nothing.')]
     [CmdletBinding()]
     [OutputType([string])]
-    param([Parameter(Mandatory)][object]$Deployment, [AllowNull()][string[]]$NodeAddress)
+    param([Parameter(Mandatory)][object]$Deployment, [AllowNull()][string[]]$NodeAddress, [string[]]$EventsPath)
 
     $override = ConvertFrom-AzlSonarNodeAddressPair -Pair $NodeAddress
     $known = @($Deployment.Nodes)
@@ -179,6 +308,8 @@ function New-AzlSonarDiscoveredConfigJson {
     if ($nodes.Count -eq 0) { throw "No machines were found for cluster '$($Deployment.ClusterName)' in Azure yet. Arc-register the machines first, or use -InfrastructureFile or -ConfigPath." }
     $nodes[0]['seed'] = $true
     $events = Get-AzlSonarEventsDirectory -Tree $null -ClusterName $Deployment.ClusterName
+    # Event files found without a path given (S-21): a file a run already wrote wins over the toolkit's default folder.
+    $feed = { param($name) $f = Resolve-AzlSonarDefaultEventFile -Name $name -EventsPath $EventsPath; if ($f) { $f } else { Join-Path -Path $events -ChildPath $name } }
     $config = [ordered]@{
         subscriptionId     = $Deployment.SubscriptionId
         resourceGroup      = $Deployment.ResourceGroup
@@ -186,11 +317,21 @@ function New-AzlSonarDiscoveredConfigJson {
         provisioningRoute  = 'auto'
         identityModel      = 'LocalIdentity'
         nodes              = $nodes
-        osConfigEventsPath = Join-Path -Path $events -ChildPath 'os-configuration-events.jsonl'
-        armEventsPath      = Join-Path -Path $events -ChildPath 'arm-deployment-events.jsonl'
-        updateEventsPath   = Join-Path -Path $events -ChildPath 'update-events.jsonl'
-        credential         = [ordered]@{ source = 'parameter' }
+        osConfigEventsPath = & $feed 'os-configuration-events.jsonl'
+        armEventsPath      = & $feed 'arm-deployment-events.jsonl'
+        updateEventsPath   = & $feed 'update-events.jsonl'
     }
+    # ZTP: only a file that exists is followed (its folder is named by the ZTP site, which Azure does not know). The pre-cluster
+    # verification gate writes beside the ZTP evidence folder (arm-report\verification\live), so that is followed too.
+    $ztpFile = Resolve-AzlSonarDefaultEventFile -Name 'ztp-events.jsonl' -EventsPath $EventsPath
+    if ($ztpFile) { $config['ztpEvents'] = [ordered]@{ path = $ztpFile } }
+    $verificationFile = Resolve-AzlSonarDefaultEventFile -Name 'precluster-verification-events.jsonl' -EventsPath $EventsPath
+    if (-not $verificationFile -and $ztpFile) {
+        $evidenceParent = Split-Path -Parent (Split-Path -Parent $ztpFile)
+        if ($evidenceParent) { $verificationFile = [System.IO.Path]::Combine($evidenceParent, 'arm-report', 'verification', 'live', 'precluster-verification-events.jsonl') }
+    }
+    if ($verificationFile) { $config['verificationEventsPath'] = $verificationFile }
+    $config['credential'] = [ordered]@{ source = 'parameter' }
     return (ConvertTo-Json -InputObject $config -Depth 8)
 }
 
@@ -248,10 +389,7 @@ function Find-AzlSonarDeployment {
                         if (-not $machineName -or $machineName -match '[/\\?#\s]') { continue }
                         $machineNames.Add($machineName)
                         if (-not $item.Addresses.ContainsKey($machineName)) {
-                            $candidates = foreach ($nic in (ConvertTo-AzlSonarArray (Get-AzlSonarMember $machine 'properties.networkProfile.networkInterfaces'))) {
-                                foreach ($entry in (ConvertTo-AzlSonarArray (Get-AzlSonarMember $nic 'ipAddresses'))) { Get-AzlSonarMember $entry 'address' '' }
-                            }
-                            $ip = Get-AzlSonarPreferredAddress -Candidate @($candidates)
+                            $ip = Get-AzlSonarArcMachineAddress -Machine $machine
                             if ($ip) { $item.Addresses[$machineName] = $ip }
                         }
                     }
