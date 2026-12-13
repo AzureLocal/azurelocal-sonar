@@ -1044,15 +1044,6 @@
     return !!upd && str(upd.status) === 'running' && ['installing', 'preparing'].indexOf(str(upd.phase)) >= 0;
   }
 
-  // The tailer as the page shows it: { state, bad, label, reason }. While an update runs, a seed node that does not answer is
-  // restarting (rolling reboots): the tile says Reconnecting to node logs, not an error.
-  function tailerView(t, state) {
-    var s = str(isObj(t) ? t.state : '').toLowerCase() || 'unknown', reason = isObj(t) ? str(t.reason) : '';
-    var down = s === 'unavailable' || s === 'error' || s === 'disconnected';
-    if (down && updateActive(state)) {
-      return { state: 'reconnecting', bad: false, label: 'Reconnecting to node logs', reason: 'The seed node is probably restarting during the update; Sonar reconnects by itself and continues from the last line it read.' + (reason ? ' (' + reason + ')' : '') };
-    }
-    return { state: s, bad: down, label: 'Tailer: ' + (s === 'connected' ? 'connected' : s) + (s === 'connected' && isObj(t) && t.node ? ' to ' + t.node : ''), reason: reason };
   // True while the run is in a phase that writes no node logs yet (discovery and provisioning: the machines are being
   // given an OS). A tailer that cannot connect then is waiting, not failing; from Arc registration on it is an error.
   function nodeLogsNotYet(state) {
@@ -1062,14 +1053,23 @@
     return early(p) && (!a || early(normPhase(a)));
   }
 
+  // The tailer as the page shows it: { state, bad, label, reason }. While an update runs, a seed node that does not answer is
+  // restarting (rolling reboots): the tile says Reconnecting to node logs, not an error.
+  function tailerView(t, state) {
+    var s = str(isObj(t) ? t.state : '').toLowerCase() || 'unknown', reason = isObj(t) ? str(t.reason) : '';
+    var down = s === 'unavailable' || s === 'error' || s === 'disconnected';
+    if (down && nodeLogsNotYet(state)) {
+      return { state: 'notyet', bad: false, label: 'Node logs: not available yet', reason: 'The machines have no node logs yet: they are still being provisioned. Sonar tries again by itself and shows the logs as soon as the deployment phase that writes them has started.' };
+    }
+    if (down && updateActive(state)) {
+      return { state: 'reconnecting', bad: false, label: 'Reconnecting to node logs', reason: 'The seed node is probably restarting during the update; Sonar reconnects by itself and continues from the last line it read.' + (reason ? ' (' + reason + ')' : '') };
+    }
+    return { state: s, bad: down, label: 'Tailer: ' + (s === 'connected' ? 'connected' : s) + (s === 'connected' && isObj(t) && t.node ? ' to ' + t.node : ''), reason: reason };
   }
 
   var CLUSTER_UPDATE_PHASE = { idle: 'Up to date', available: 'Update available', waiting: 'Waiting for content', preparing: 'Preparing', installing: 'Installing', failed: 'Failed', attention: 'Needs attention', unknown: 'Not known yet' };
   var CLUSTER_STATUS_KIND = { success: 'ok', running: 'run', error: 'err', notstarted: 'idle', skipped: 'ok', unknown: 'idle', warn: 'warn' };
 
-    if (down && nodeLogsNotYet(state)) {
-      return { state: 'notyet', bad: false, label: 'Node logs: not available yet', reason: 'The machines have no node logs yet: they are still being provisioned. Sonar tries again by itself and shows the logs as soon as the deployment phase that writes them has started.' };
-    }
   // The card of a mode: { name, title, kind, waiting, rows[{ k, v, warn }], failures[], lastError, tip } or null for a mode that is not cluster-level.
   function clusterCard(state, modeId) {
     if (CLUSTER_MODES.indexOf(modeId) < 0 || !isObj(state)) return null;
@@ -1648,7 +1648,6 @@
   // has written no run; a run's verdict is the answer once there is one (the plan is then one fact line).
   function vfPlanOf(vf) { var p = isObj(vf) && isObj(vf.plan) ? vf.plan : null; return p && p.hasData === true ? p : null; }
   function vfPlanAlone(vf) { return !vfHasData(vf) && vfPlanOf(vf) !== null; }
-  function vfPlanText(p) {
   // The gate lists its planned checks first: when any row was ever Planned, the total is the planned count and "done" counts the rows
   // with a result. Without a plan the total is what has arrived so far.
   function vfPlannedList(vf) { return isObj(vf) && (Number(vf.declaredTotal) > 0 || vfCount(vf, 'Planned') > 0 || arr(vf.categories).some(function (c) { return arr(c.checks).some(function (k) { return isObj(k) && k.planned === true; }); })); }
@@ -1658,6 +1657,7 @@
     return vfPlannedList(vf) ? vfDone(vf) + ' of ' + vfPlural(total, 'check') + ' done' : vfPlural(total, 'check') + ' so far';
   }
 
+  function vfPlanText(p) {
     var applies = Number(p.applies) || 0, total = Number(p.total) || 0;
     return applies + ' of ' + total + ' check' + (total === 1 ? '' : 's') + (applies === 1 ? ' applies' : ' apply') + (Number(p.blocking) ? ' (' + Number(p.blocking) + ' blocking)' : '');
   }
@@ -2150,6 +2150,8 @@
       if (list.length === 1) return { side: 'machine', node: machine, stage: '', window: false };
       var group = str(list[1].id), z = /^ztp\.(device|network|restore)(?:\.|$)/.exec(group);
       if (z) return { side: 'node', node: machine, stage: z[1], window: false };
+      // The last stage writes run-wide events (no machine): the click keeps the machine's lines.
+      if (/^ztp\.sbe(?:\.|$)/.test(group)) return { side: 'node', node: machine, stage: '', window: false };
       if (/^(update|bootstrap)(?:\.|$)/.test(group)) return { side: 'node', node: machine, stage: '', window: true };
       return { side: 'azure', node: machine, stage: '', window: false };
     }
@@ -2159,8 +2161,6 @@
       var ostep = isObj(list[1].osc) ? str(list[1].osc.step) : '';
       return { side: 'node', node: str(top.name), stage: ostep ? 'osc.' + ostep.toLowerCase() : '', window: false };
     }
-      // The last stage writes run-wide events (no machine): the click keeps the machine's lines.
-      if (/^ztp\.sbe(?:\.|$)/.test(group)) return { side: 'node', node: machine, stage: '', window: false };
     // The checks of the pre-cluster verification gate: reported by the gate, not by a node (no log window) and not read from Azure.
     if (section === 'verification') return { side: 'verify', node: '', stage: '', window: false };
     // The steps of the toolkit's post-deployment run: reported by the orchestrator, not by a node (no log window) and not read from Azure.
@@ -2222,6 +2222,7 @@
     if (!total) {
       var down = /^(unavailable|error|disconnected)$/.test(str(tailer).toLowerCase());
       if (str(tailer).toLowerCase() === 'reconnecting') return { kind: 'waiting', title: 'Reconnecting to node logs…', text: 'The seed node is restarting during the update. Lines continue when it answers again.', actions: [] };
+      if (str(tailer).toLowerCase() === 'notyet') return { kind: 'waiting', title: 'No node logs yet.', text: 'The machines are still being provisioned, so there are no node logs to read. They appear once the deployment phase that writes them has started.', actions: [] };
       return { kind: 'waiting', title: down ? 'No log lines: the log tailer cannot reach the seed node.' : 'Waiting for log lines…', text: '', actions: [] };
     }
     if ((stepScope || nodeScope) && !scoped) {
@@ -2242,7 +2243,6 @@
   function cloneJSON(v) { return v === undefined ? undefined : JSON.parse(JSON.stringify(v)); }
 
   // The ops that turn a into b (same rules as Compare-AzlSonarJsonNode in the back end).
-      if (str(tailer).toLowerCase() === 'notyet') return { kind: 'waiting', title: 'No node logs yet.', text: 'The machines are still being provisioned, so there are no node logs to read. They appear once the deployment phase that writes them has started.', actions: [] };
   function replayDiff(a, b, path, ops) {
     path = path || [];
     ops = ops || [];
@@ -4584,6 +4584,8 @@
     pill.title = v.reason ? v.reason : v.label;
     $('tailer-alert').hidden = !v.bad;
     $('tailer-reason').textContent = v.bad ? (v.reason ? v.reason : 'No reason reported.') + (t.node ? ' (node ' + t.node + ')' : '') : '';
+    var note = $('tailer-note');
+    if (note) { note.hidden = state !== 'notyet'; if (state === 'notyet') $('tailer-note-text').textContent = v.reason; }
     if (app.lastAnnounced.tailer !== null && app.lastAnnounced.tailer !== state) {
       announce(v.bad ? 'Live logs unavailable: ' + v.reason : state === 'notyet' ? 'No node logs yet.' : state === 'reconnecting' ? 'Reconnecting to node logs.' : 'Log tailer ' + state + '.');
     }
@@ -4604,8 +4606,6 @@
       app.fileSig = sig;
       sel.textContent = '';
       sel.appendChild(el('option', { value: '', text: 'All files (' + list.length + ')' }));
-    var note = $('tailer-note');
-    if (note) { note.hidden = state !== 'notyet'; if (state === 'notyet') $('tailer-note-text').textContent = v.reason; }
       list.forEach(function (p) { sel.appendChild(el('option', { value: p, title: p, text: basename(p) || p })); });
     }
     var cur = app.filter.file;
