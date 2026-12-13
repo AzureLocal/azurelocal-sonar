@@ -135,3 +135,21 @@ Describe 'the Discovery monitor polls no Azure' {
         Should -Invoke Get-AzlSonarDeploymentState -ModuleName AzlSonar -Times 1 -Exactly
     }
 }
+
+Describe 'the log account is asked for only when a part reaches a node (unattended start)' {
+    It 'the Provisioning monitor on the simplified route needs no log account; Discovery and Verification never do' {
+        InModuleScope AzlSonar {
+            Test-AzlSonarNeedsLogAccount -Plan (Get-AzlSonarMonitorPlan -Monitor 'Provisioning') -ProvisioningRoute 'simplified' | Should -BeFalse
+            Test-AzlSonarNeedsLogAccount -Plan (Get-AzlSonarMonitorPlan -Monitor 'Discovery') -ProvisioningRoute 'simplified' | Should -BeFalse
+            Test-AzlSonarNeedsLogAccount -Plan (Get-AzlSonarMonitorPlan -Monitor 'Verification') -ProvisioningRoute 'iso' | Should -BeFalse
+        }
+    }
+    It 'the OEM image route probes the nodes, and Auto, Validate, Deployment and OS configuration read node logs or accounts' {
+        InModuleScope AzlSonar {
+            Test-AzlSonarNeedsLogAccount -Plan (Get-AzlSonarMonitorPlan -Monitor 'Provisioning') -ProvisioningRoute 'iso' | Should -BeTrue
+            Test-AzlSonarNeedsLogAccount -Plan (Get-AzlSonarMonitorPlan -Monitor 'Auto') -ProvisioningRoute 'simplified' | Should -BeTrue
+            Test-AzlSonarNeedsLogAccount -Plan (Get-AzlSonarMonitorPlan -Monitor 'Deployment') -ProvisioningRoute 'simplified' | Should -BeTrue
+            Test-AzlSonarNeedsLogAccount -Plan (Get-AzlSonarMonitorPlan -Monitor 'OsConfiguration') -ProvisioningRoute 'simplified' | Should -BeTrue
+        }
+    }
+}

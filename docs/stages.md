@@ -29,7 +29,7 @@ Sonar reads two sources at once (see [What Sonar reads](./ztp.md#what-sonar-read
 
 Start Sonar on the machine where ZTP runs (or one that can read the event file's folder). The path comes from `provisioning.simplified.evidence_path` in the master file or `ztpEvents.path` in a config file. Sonar reads the whole file when it starts, so it is safe to start Sonar late: every earlier event is shown at its own time.
 
-**Access for all of the ZTP stages:** Reader on the resource group of the edge machines and on the managed resource group that holds their Arc machines (Reader on the subscription covers both); `Az.Accounts` signed in; read access to the event file's folder. No access to the machines is needed: when Sonar asks for the log account, cancel the prompt. There are no node logs to read yet.
+**Access for all of the ZTP stages:** Reader on the resource group of the edge machines and on the managed resource group that holds their Arc machines (Reader on the subscription covers both); `Az.Accounts` signed in; read access to the event file's folder. No access to the machines is needed and no log account: start with `-Monitor Provisioning` (it asks for none, so it also starts unattended), or set `credential.source` to `parameter`. There are no node logs to read yet, and Sonar says so (*No node logs yet*) instead of showing an error.
 
 The screens below use the page's own demo data (`?demo=1&route=simplified`); see the [tour](./tour.md) for each part of the page.
 

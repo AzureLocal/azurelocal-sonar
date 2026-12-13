@@ -158,7 +158,7 @@ On the live ZTP runs (two Dell AX-760 nodes, iDRAC 7.30, build `12.2690.1003.15`
 }
 ```
 
-A ZTP run started with its environment file writes the event file to `_media\ztp-state\ztp-events.jsonl` at the root of the ZTP clone.
+**One event file location.** The event file is the run evidence file: `ztp-events.jsonl` in the run evidence path (`provisioning.simplified.evidence_path` in the master file; `ztpEvents.path` in a config file points at the same file). The ZTP launcher writes it there, Sonar reads it from there, and no other copy is followed. With no path given Sonar looks for the newest `ztp-events.jsonl` in ZTP's data folder (see [Running Sonar, by purpose](./run.md#find-the-deployment-yourself-automatic-discovery)); use `-EventsPath` to name another place.
 
 ## Start it
 
@@ -185,7 +185,11 @@ Connect-AzAccount -Tenant <tenant-id>
 ./Start-AzlSonar.ps1 -ConfigPath ./config/ztp.json
 ```
 
-Sonar asks once for the account that reads the seed node's logs (`credential.source: prompt`). During provisioning there are no logs to read on the node; cancel and Sonar uses your Windows identity. For Validate and Deploy, give an account that can read the node logs: see [Which account](./getting-started.md#which-account).
+**The node log account is needed only once the deployment starts.** During provisioning there are no logs on the nodes to read, so Sonar needs no account for it. To start without one, or from a script or a scheduled task where nobody can answer a prompt:
+
+- `-Monitor Provisioning` follows ZTP (Azure and the event file) and never asks for the account.
+- In the whole flow, set `credential.source` to `parameter` and do not pass `-Credential`: Sonar does not prompt and reads node logs with the Windows identity that runs it (a warning says so). The default `prompt` asks with `Get-Credential`, which works at a console only; pressing cancel there has the same result.
+- Give the account with `-Credential` (or Key Vault) when Validate and Deploy start: see [Which account](./getting-started.md#which-account).
 
 ## What the page shows
 

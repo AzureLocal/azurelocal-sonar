@@ -15,6 +15,30 @@ AzL Sonar v0.1 was used live on a two-node Local Identity deployment (Azure Loca
   - **SSH** to the seed node with the **Posh-SSH** module (`Install-Module Posh-SSH -Scope CurrentUser`), for when WinRM is blocked. `sshd` must run on the node.
 - **Az.KeyVault**, only when the log account comes from Key Vault.
 
+**Prerequisites at a glance** (a checklist before the first start):
+
+| Need | For what | When |
+| --- | --- | --- |
+| PowerShell 7.4 or later | Sonar itself | Always |
+| `Az.Accounts` and an Azure sign-in with Reader on the resource group (Reader on the subscription covers the managed resource group of the Arc machines too) | Everything Azure reports | Every monitor except `-Monitor Discovery`, `-Monitor Verification` and an Update or Deployment monitor that has its event file |
+| A master `infrastructure.yml`, a config file, or nothing (Sonar then finds a running deployment in Azure itself) | What to follow | Always |
+| Read access to the folder of the event files (ZTP, verification, the toolkit's feeds) | The ZTP, OS configuration, verification, ARM, update and post-deployment views | When you follow those feeds |
+| WinRM or SSH to the seed node and the log account | The live node logs | Only once the deployment starts; not during provisioning |
+| `Az.KeyVault`, `Posh-SSH` | A log account from Key Vault; the SSH fallback | Only when you choose them |
+
+**Signing in to Azure.** Sonar uses the Az context of the PowerShell session that starts it, so any `Connect-AzAccount` route works. Interactive routes need a person; the others work from a script, a scheduled task or a pipeline:
+
+| Route | Command | Interactive |
+| --- | --- | --- |
+| Browser sign-in | `Connect-AzAccount -Tenant <tenant-id>` | Yes |
+| Device code (a session with no browser) | `Connect-AzAccount -Tenant <tenant-id> -UseDeviceAuthentication` | A person enters the code on another device |
+| Service principal with a secret | `Connect-AzAccount -ServicePrincipal -Tenant <tenant-id> -Credential $servicePrincipalCredential` | No |
+| Service principal with a certificate | `Connect-AzAccount -ServicePrincipal -Tenant <tenant-id> -ApplicationId <app-id> -CertificateThumbprint <thumbprint>` | No |
+| Managed identity (a machine in Azure or Arc-enabled) | `Connect-AzAccount -Identity` | No |
+| A context saved earlier | `Import-AzContext -Path <file>` | No |
+
+The sign-in needs Reader only: Sonar sends no write. The log account is separate (see [Which account](#which-account)); it can be left out until the deployment starts.
+
 Without log access Sonar still shows the step tree, the phase and the node status from Azure, and tells you why the logs are unavailable.
 
 ## Get Sonar

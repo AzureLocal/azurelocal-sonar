@@ -89,6 +89,26 @@ function Get-AzlSonarMonitorPlan {
     return $plan
 }
 
+function Test-AzlSonarNeedsLogAccount {
+    <#
+    .SYNOPSIS
+        True when a monitor plan reaches a node and so needs the log account (a prompt, -Credential or Key Vault).
+    .DESCRIPTION
+        The log tailer, the OEM image route's node probes and the account shown per node in OS configuration use it. The node
+        probes run only off the simplified route, so the Provisioning monitor on the simplified route asks for no account: it
+        reads Azure and the ZTP event file, and there are no node logs to read yet. That is also how Sonar starts unattended.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)][object]$Plan,
+        [AllowNull()][AllowEmptyString()][string]$ProvisioningRoute
+    )
+
+    $probes = [bool]$Plan.nodeProbe -and $ProvisioningRoute -ne 'simplified'
+    return [bool]($Plan.tailer -or $probes -or $Plan.osConfigEvents)
+}
+
 function Test-AzlSonarOfflineUpdate {
     <#
     .SYNOPSIS

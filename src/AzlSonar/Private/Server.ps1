@@ -1204,8 +1204,9 @@ function Start-AzlSonarServer {
             throw "A publishable recording needs a new file (its pseudonyms are only stable inside one recording): $recordPath already holds data."
         }
         # The log account is only needed by the parts that reach a node (the log tailer, the OEM image probes) and for the
-        # account shown per node in OS configuration. Discovery and Verification read local files only: they never ask for it.
-        $needsLogAccount = $plan.tailer -or $plan.nodeProbe -or $plan.osConfigEvents
+        # account shown per node in OS configuration. Discovery, Verification and the Provisioning monitor on the simplified route
+        # read Azure and local files only: they never ask for it (an unattended start works with no account).
+        $needsLogAccount = Test-AzlSonarNeedsLogAccount -Plan $plan -ProvisioningRoute ([string]$config.provisioningRoute)
         $logCredential = if ($needsLogAccount) { Resolve-AzlSonarCredential -Config $config -Credential $Credential }
         elseif ($null -ne $Credential -and $Credential -ne [pscredential]::Empty) { $Credential }
         else { $null }

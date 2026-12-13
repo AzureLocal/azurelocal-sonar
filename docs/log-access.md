@@ -124,7 +124,7 @@ Which mode to run in, by phase:
 
 | You are in | Run Sonar with | Account to give |
 | --- | --- | --- |
-| ZTP (before the OS is installed) | No account: cancel the prompt. Sonar reads Azure and the event file only (amber dot). | None |
+| ZTP (before the OS is installed) | No account. Start with `-Monitor Provisioning` and Sonar asks for none, so it also starts unattended; in the whole flow (`Auto`) the log account is only needed once the deployment starts, so set `credential.source` to `parameter` (no prompt) or press cancel at a console. Sonar reads Azure and the event file only (amber dot). | None |
 | ZTP after the install, OEM route registration | `-Credential` for the local administrator (OEM route: the built-in `Administrator` while machines register). | See the tab |
 | Validate, Deploy | `-Credential` for the deployment local admin. | See the tab |
 | After deployment, update, add node, repair | `-Credential` for the local administrator, as the tab says (Sonar switches to the domain account itself once a node reports it is ready). | See the tab |
