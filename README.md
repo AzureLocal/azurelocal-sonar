@@ -177,7 +177,7 @@ There is nothing to install: no service, no database, no build step.
 | `-InfrastructureFile` | (none) | The master `infrastructure.yml` (schema 5). Sonar builds the configuration from it and tells you (log notice) when its node set changes. |
 | `-ConfigPath` | (none) | The cluster's config file. Give this or `-InfrastructureFile`; with neither, Sonar explains the options. |
 | `-PollSeconds` | `20` | Seconds between Azure polls (5 to 3600). Overrides the file. |
-| `-Port` | `8642` | Local port. Pick another if 8642 is taken (Sonar says so). |
+| `-Port` | `8642` | Local port (1 to 65535). Pick another if 8642 is taken (Sonar says so). |
 | `-Credential` | (none) | The log account; overrides `credential.source`. |
 | `-UpdateCredential` | (none) | The deployment account that reads the cluster's own update service on one node (read-only), so the Update tab shows what the cluster says as it happens and not Azure's delayed answer. Overrides `updateAccount.source`. Without it and without `updateAccount`, node-side update reading is off and the Update tab says so. See [updateAccount](docs/config.md#updateaccount-the-clusters-own-update-service). |
 | `-Monitor` | `Auto` | Which stage to watch: `Auto` (the whole flow) or one of `Discovery`, `Provisioning`, `OsConfiguration`, `Verification`, `Validate`, `Deployment`, `Update`, `AddNode`, `Repair`. A single monitor shows only its tile and reads only the sources it needs. See [Run one stage on its own](docs/run.md#run-one-stage-on-its-own--monitor). |
@@ -191,6 +191,9 @@ There is nothing to install: no service, no database, no build step.
 | `-Discover` | automatic | With no config and an Azure sign-in, Sonar finds the deployment in Azure (read-only), including one started by hand with Azure CLI or the portal, and picks the cluster deploying now; with several and none deploying it lists them and asks. The switch is for clarity. See [Running Sonar](docs/run.md#find-the-deployment-yourself-automatic-discovery). |
 | `-NoDiscover` | off | Never discover by itself: with no config, print the ways to configure Sonar. |
 | `-Cluster` | (none) | Discovery: follow this cluster by name and do not ask. A config file always wins. |
+| `-ResourceGroup` | (none) | Discovery: look in this resource group. With no cluster resource yet, the Arc machines of the group are the nodes. |
+| `-SubscriptionId` | (none) | Discovery: look in this subscription only (default: every subscription the Az context lists). |
+| `-EventsPath` | (none) | Discovery: folders or event files to look in for the ZTP, verification and toolkit event files. Overrides the default places and the `AZLSONAR_EVENTS_PATH` environment variable. |
 | `-NodeAddress` | (none) | Discovery: `name=address` pairs that override a node's address (`node01=192.0.2.11`). Without it: the IPv4 address Azure reports, else the host name. |
 | `-Record` | (none) | Also append the run to this recording file (JSON Lines). See [Record and replay](#record-and-replay). A normal recording keeps identifiers (GUIDs, IP addresses, host and cluster names). |
 | `-Publishable` | off | With `-Record`: also replace every identifier with a stable pseudonym, so the recording can be shared. Needs a new file. See [Share a recording](#share-a-recording-publishable). |
@@ -319,7 +322,7 @@ Unknown fields are ignored. Sonar validates the file at start and lists every pr
 | `edgeApiVersion` | no | `2026-10-01` | api-version for `edgeMachines` and their `jobs` (GA from 2026-10-01; the earlier versions are previews, from `2025-12-01-preview`). |
 | `track` | no | `auto` | `auto` follows the deployment and an update when Azure reports one. `add-node` or `repair` shows that operation after deployment (guidance, the Arc machines and the node log; Azure reports no steps for them). `update` always reads the update resources. Add node and repair are unverified against a live run. |
 | `updateTrack` | no | `auto` | `off` never calls the update resources (`updateSummaries`, `updates`, `updateRuns`). |
-| `monitor` | no | `Auto` | Which stage to watch alone: `Auto`, `Discovery`, `Provisioning`, `OsConfiguration`, `Validate`, `Deployment`, `Update`, `AddNode` or `Repair` (any case, dashes ignored). `-Monitor` overrides it. See [Monitors](#monitors--monitor). |
+| `monitor` | no | `Auto` | Which stage to watch alone: `Auto`, `Discovery`, `Provisioning`, `OsConfiguration`, `Verification`, `Validate`, `Deployment`, `Update`, `AddNode` or `Repair` (any case, dashes ignored). `-Monitor` overrides it. See [Monitors](#monitors--monitor). |
 | `provisioningRoute` | no | `auto` | How the machines get ready before deployment: `simplified` (simplified machine provisioning, edge machines), `oem-image` (OEM image + Arc registration; edge machines are never read) or `auto` (simplified when edge machines for the configured nodes exist in the resource group, else oem-image). See [the two routes](#how-the-machines-get-ready-the-two-routes). |
 | `identityModel` | yes | | `LocalIdentity` or `ActiveDirectory`. Picks the account guidance and whether `TrustedHosts` is needed. |
 | `pollSeconds` | no | `20` | Azure poll interval, 5 to 3600 seconds. |
