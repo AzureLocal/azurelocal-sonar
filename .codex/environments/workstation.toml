@@ -1,0 +1,10 @@
+version = 1
+name = "Workstation"
+
+[setup]
+script = "npm --prefix docs ci"
+
+[[actions]]
+name = "docs:build"
+icon = "tool"
+command = "npm --prefix docs run docs:build"
