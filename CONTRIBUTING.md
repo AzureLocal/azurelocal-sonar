@@ -24,7 +24,7 @@ Thank you for helping with AzL Sonar. Contributions are welcome, especially fixt
 ```powershell
 Invoke-Pester -Path ./tests -CI                                                    # about 6 minutes
 Invoke-ScriptAnalyzer -Path . -Recurse -Settings ./PSScriptAnalyzerSettings.psd1   # must return nothing
-./scripts/Test-MarkdownLinks.ps1                                                   # relative links and headings resolve
+./scripts/Test-MarkdownLinks.ps1                                                   # relative links and headings resolve (-Root <folder> checks another checkout; default: the repository root; exits 1 and lists every dead link)
 cd docs; npm install; npm run docs:build                                           # dead links fail the build
 ```
 

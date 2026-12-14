@@ -254,7 +254,7 @@ Add `track` to a config file (`update`, `add-node` or `repair`) to follow that o
 ## Run from a pipeline or an unattended session
 
 ```powershell
-Connect-AzAccount -ServicePrincipal -Tenant $tenantId -Credential $spCredential   # an identity with Reader
+Connect-AzAccount -ServicePrincipal -Tenant $tenantId -ApplicationId $appId -FederatedToken $token   # an identity with Reader; a certificate in Key Vault (-CertificateThumbprint) is the second choice
 ./Start-AzlSonar.ps1 -InfrastructureFile $infra -Credential $logCredential -NoBrowser -Port 8642 -Record ./recordings/run.jsonl
 ```
 
@@ -294,6 +294,8 @@ Connect-AzAccount -ServicePrincipal -Tenant $tenantId -Credential $spCredential 
 # 2. one self-contained page from the recording
 ./scripts/Export-SonarBundle.ps1 -Recording ./recordings/clus01.jsonl -OutDirectory ./status
 ```
+
+`Export-SonarBundle.ps1` takes `-Recording` (a `.jsonl` or `.jsonl.gz`, also one still being written by `-Record`; first, required), `-OutDirectory` (second, required; where `<name>-timeline.json` and `<name>-report.html` go), `-Name` (the file-name prefix; default the recording's name) and `-MaxLogLines` (how many warning and error log lines the bundle keeps, 0 to 100000; default 300). It reads only the recording: no Azure sign-in, no node. It needs PowerShell 7.4 or later. A recording made without `-Publishable` still holds the cluster's identifiers, and so does the bundle: run `scripts/Protect-Recording.ps1` first when you will share it.
 
 `./status/<name>-report.html` is one file: no script, no link, no external resource, so it opens from a mail attachment, a chat or a file share. It starts with *at a glance* numbers (phases, steps, steps with errors, failed), then the phases, the validation, deployment and update steps and the errors, and the warning and error log lines. On a narrow screen the tables scroll sideways inside their box and the padding shrinks. A recording made with `-Publishable` (or rewritten with `scripts/Protect-Recording.ps1`) has every identifier replaced by a pseudonym and is checked before it is kept, so the page holds no secrets and no identifiers and is safe to publish; a normal recording keeps the identifiers. This is a snapshot of a run, not a live view: make the page again for a newer one. A live view from a phone needs the [remote service](./remote-service.md), which is a roadmap item.
 

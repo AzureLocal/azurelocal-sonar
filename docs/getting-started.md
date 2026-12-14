@@ -32,12 +32,12 @@ AzL Sonar v0.1 was used live on a two-node Local Identity deployment (Azure Loca
 | --- | --- | --- |
 | Browser sign-in | `Connect-AzAccount -Tenant <tenant-id>` | Yes |
 | Device code (a session with no browser) | `Connect-AzAccount -Tenant <tenant-id> -UseDeviceAuthentication` | A person enters the code on another device |
-| Service principal with a secret | `Connect-AzAccount -ServicePrincipal -Tenant <tenant-id> -Credential $servicePrincipalCredential` | No |
-| Service principal with a certificate | `Connect-AzAccount -ServicePrincipal -Tenant <tenant-id> -ApplicationId <app-id> -CertificateThumbprint <thumbprint>` | No |
+| Service principal with a federated credential (workload identity federation, OIDC; first choice for a pipeline) | `Connect-AzAccount -ServicePrincipal -Tenant <tenant-id> -ApplicationId <app-id> -FederatedToken $token` (the token is the one your pipeline platform issues; nothing to store or rotate) | No |
+| Service principal with a certificate (second choice; keep the certificate in Azure Key Vault and install it where Sonar runs) | `Connect-AzAccount -ServicePrincipal -Tenant <tenant-id> -ApplicationId <app-id> -CertificateThumbprint <thumbprint>` | No |
 | Managed identity (a machine in Azure or Arc-enabled) | `Connect-AzAccount -Identity` | No |
 | A context saved earlier | `Import-AzContext -Path <file>` | No |
 
-The sign-in needs Reader only: Sonar sends no write. The log account is separate (see [Which account](#which-account)); it can be left out until the deployment starts.
+A client secret is not a route Sonar documents or supports. See [Connect-AzAccount](https://learn.microsoft.com/powershell/module/az.accounts/connect-azaccount?view=azps-17.1.0) for `-FederatedToken` and `-CertificateThumbprint`. The sign-in needs Reader only: Sonar sends no write. The log account is separate (see [Which account](#which-account)); it can be left out until the deployment starts.
 
 Without log access Sonar still shows the step tree, the phase and the node status from Azure, and tells you why the logs are unavailable.
 
