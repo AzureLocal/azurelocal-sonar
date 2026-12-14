@@ -64,6 +64,37 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) and 
 * **config:** the built-in YAML reader for `infrastructure.yml` is stricter and more exact: a key such as `712:` keeps its inline value, unquoted keys are trimmed, `''` inside a single-quoted value no longer ends the comment scan, `|` and `>` block scalars keep blank lines, indentation and `#` lines, duplicate keys are refused, and every error names its line without printing it. Multi-line quoted values and flow collections, `- - a`, text after a closing quote, content after `...`, input over 2 MB and nesting over 40 levels are refused with a clear message. See "What the YAML reader supports and refuses" in the configuration page.
 * **provisioning:** the **Prepare for Validate** step and the per-machine `prepare` field are removed: azurelocal-ztp no longer has a Prepare stage. Prepare events in older event files still show in the log pane.
 
+## [0.7.0](https://github.com/AzureLocal/azurelocal-sonar/compare/v0.6.0...v0.7.0) (2026-12-14)
+
+
+### Features
+
+* **bundle:** the report is a phone-readable status page, with no identifiers when made from a publishable recording AB[#0](https://github.com/AzureLocal/azurelocal-sonar/issues/0) (issue 23) ([10a5869](https://github.com/AzureLocal/azurelocal-sonar/commit/10a58697c3d797b651cbff7e55c8b7beec2b4751))
+* **discovery:** find a deployment from the nodes alone and locate ZTP and verification event files AB[#0](https://github.com/AzureLocal/azurelocal-sonar/issues/0) ([e7fc724](https://github.com/AzureLocal/azurelocal-sonar/commit/e7fc724ee356b16e253800578368ad9be50b2de9))
+* **osconfig:** follow OS configuration by route and version, steps ZTP did are not pending, warn when declared and observed route disagree AB[#0](https://github.com/AzureLocal/azurelocal-sonar/issues/0) (issue 19) ([037bd86](https://github.com/AzureLocal/azurelocal-sonar/commit/037bd86daab67f09438dc31f455785e750e356eb))
+* **osconfig:** runs that go at the same time show as one view; an informational step is not green AB[#0](https://github.com/AzureLocal/azurelocal-sonar/issues/0) ([8814dcf](https://github.com/AzureLocal/azurelocal-sonar/commit/8814dcfa4da45c56e80785f3315b618e81d0b330))
+* **sonar:** S-20 stable address, S-21/S-22 find a deployment from Azure AB[#0](https://github.com/AzureLocal/azurelocal-sonar/issues/0) ([d1f017e](https://github.com/AzureLocal/azurelocal-sonar/commit/d1f017ec58fe64e54a28725fad47909148c51656))
+* **sonar:** stable address and discovery on by default, node addresses AB[#0](https://github.com/AzureLocal/azurelocal-sonar/issues/0) ([0ec4773](https://github.com/AzureLocal/azurelocal-sonar/commit/0ec4773c64b9eb6f2167851a9fecba461e88209b))
+* **update:** say what Azure was asked and when, and that nothing is offered yet, after a deployment and on every refresh AB[#0](https://github.com/AzureLocal/azurelocal-sonar/issues/0) (issue 25) ([30aa160](https://github.com/AzureLocal/azurelocal-sonar/commit/30aa1604e7076901e2e84eae91dc4bb79c194210))
+* **verification:** list every planned check from the first event and update each row as its result arrives AB[#0](https://github.com/AzureLocal/azurelocal-sonar/issues/0) (issue 18) ([9a51cb8](https://github.com/AzureLocal/azurelocal-sonar/commit/9a51cb8d8707f43f9c1256467a3974fbc9d13b4e))
+* **ztp:** follow the last provisioning stage, the SBE side-load and network drivers, as a stage with progress and failure AB[#0](https://github.com/AzureLocal/azurelocal-sonar/issues/0) (issue 20) ([f9c55e4](https://github.com/AzureLocal/azurelocal-sonar/commit/f9c55e4c457f599d91db2707c0a97f37b25c2ef2))
+
+
+### Bug Fixes
+
+* **arm:** prefer the newest source and show a deployment submitted by hand AB[#0](https://github.com/AzureLocal/azurelocal-sonar/issues/0) ([9d8e676](https://github.com/AzureLocal/azurelocal-sonar/commit/9d8e676efb28b2d349a8b3f2d768a8dbcfa67996))
+* **infrastructure:** re-resolve the feed paths when the infrastructure file changes AB[#0](https://github.com/AzureLocal/azurelocal-sonar/issues/0) ([10950b1](https://github.com/AzureLocal/azurelocal-sonar/commit/10950b144eaf80ba8e35dd007f4e5c5f56749e1f))
+* **os-config:** a block found by a Plan shows as planned, not as a failed machine or run AB[#0](https://github.com/AzureLocal/azurelocal-sonar/issues/0) ([2ea0c49](https://github.com/AzureLocal/azurelocal-sonar/commit/2ea0c494a71b8607a7f2182d824fe0bd541df028))
+* **osconfig:** a parallel run joins the view even when another run already finished AB[#0](https://github.com/AzureLocal/azurelocal-sonar/issues/0) ([58e39dc](https://github.com/AzureLocal/azurelocal-sonar/commit/58e39dcd93c387e06a62b8209077d7abbba2ef70))
+* **osconfig:** parallel runs in one view, Plan blocks shown as planned, informational steps not green AB[#0](https://github.com/AzureLocal/azurelocal-sonar/issues/0) ([#12](https://github.com/AzureLocal/azurelocal-sonar/issues/12)) ([e59a6d9](https://github.com/AzureLocal/azurelocal-sonar/commit/e59a6d978989a4997fa4bd41dad39510737a3754))
+* **provisioning:** show the ProvisionOs job start-up marker as pending until the job finishes AB[#0](https://github.com/AzureLocal/azurelocal-sonar/issues/0) ([d0db4d9](https://github.com/AzureLocal/azurelocal-sonar/commit/d0db4d9b317435e239b8e5b4b2a6ea898647012b))
+* **server:** explain a held port registration and offer the next free port AB[#0](https://github.com/AzureLocal/azurelocal-sonar/issues/0) ([7d2b866](https://github.com/AzureLocal/azurelocal-sonar/commit/7d2b866486f8a3448e573aa5a205dd1abdc7e97b))
+* **sonar:** keep #Requires -Version 7.0 in Start-AzlSonar.ps1 beside the 7.4 check AB[#0](https://github.com/AzureLocal/azurelocal-sonar/issues/0) ([6ee82c7](https://github.com/AzureLocal/azurelocal-sonar/commit/6ee82c75b08886c44c29e0ef694f1c5e971ab525))
+* **tests:** the toolkit event fixture generator passes PSScriptAnalyzer AB[#0](https://github.com/AzureLocal/azurelocal-sonar/issues/0) ([2243220](https://github.com/AzureLocal/azurelocal-sonar/commit/224322040b9aa43ce9a7a7aab8e702dd0f14a713))
+* **verification:** honour AcceptSkipped from the gate report AB[#0](https://github.com/AzureLocal/azurelocal-sonar/issues/0) ([9e79fdf](https://github.com/AzureLocal/azurelocal-sonar/commit/9e79fdfd8f0e40f1cfe83b2ff31e2de04dc2c437))
+* **web:** restore the order of code blocks in app.js that split-commit misplaced AB[#0](https://github.com/AzureLocal/azurelocal-sonar/issues/0) (issues 14, 18, 20, 25) ([207e198](https://github.com/AzureLocal/azurelocal-sonar/commit/207e19801bd14315af1496aa3ff2b3896b2cb18d))
+* **web:** show a neutral 'no node logs yet' state during provisioning, not a red banner AB[#0](https://github.com/AzureLocal/azurelocal-sonar/issues/0) (issue 14) ([d5cb3d8](https://github.com/AzureLocal/azurelocal-sonar/commit/d5cb3d80ead8db6d388de014f6eae68701e51b76))
+
 ## [0.6.0](https://github.com/AzureLocal/azurelocal-sonar/compare/v0.5.0...v0.6.0) (2026-11-26)
 
 
