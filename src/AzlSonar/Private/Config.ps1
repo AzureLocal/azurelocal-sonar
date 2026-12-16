@@ -423,6 +423,8 @@ function Read-AzlSonarConfig {
     }
 
     $identityModel = if ([string]$raw.identityModel -eq 'ActiveDirectory') { 'ActiveDirectory' } else { 'LocalIdentity' }
+    # joinTiming: os_configuration (the OS configuration joined the nodes) or deployment (the cluster deployment joins them; the nodes are workgroup until then).
+    $joinTiming = if ([string](Get-AzlSonarMember $raw 'joinTiming') -eq 'deployment') { 'deployment' } else { 'os_configuration' }
     $nodeArray = $nodes.ToArray()
 
     # recordPath: relative to the config file's folder (to the current folder for a JSON string).
@@ -512,6 +514,7 @@ function Read-AzlSonarConfig {
             if ($monitorRaw) { $monitorRaw } else { 'Auto' })
         updateTrack    = ([string](Get-AzlSonarMember $raw 'updateTrack' 'auto')).ToLowerInvariant()
         identityModel  = $identityModel
+        joinTiming     = $joinTiming
         pollSeconds    = $pollSeconds
         nodes          = $nodeArray
         seedNode       = @($nodeArray | Where-Object { $_.seed })[0]

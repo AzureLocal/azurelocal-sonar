@@ -171,7 +171,8 @@ function Get-AzlSonarLogAccount {
         $result.reason = "workgroup (the identity design is local): using $localText"
     }
     elseif (-not $DomainJoined) {
-        $result.reason = "workgroup: using $localText"
+        $timing = [string](Get-AzlSonarMember $Config "joinTiming" "os_configuration")
+        $result.reason = "workgroup$(if ($timing -eq 'deployment') { ' (join_timing is deployment: the cluster deployment joins the nodes during its validation)' }): using $localText"
     }
     elseif (-not $AdminsConfigured) {
         # Joined, but the domain account is not yet a local administrator of the node: the local account still has to read the logs.
